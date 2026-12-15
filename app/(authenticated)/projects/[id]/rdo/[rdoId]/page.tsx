@@ -45,6 +45,7 @@ export default function RDODetailPage() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [selectedPhoto, setSelectedPhoto] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [formData, setFormData] = useState<Partial<RDO>>({
@@ -651,13 +652,19 @@ export default function RDODetailPage() {
                         <p className="text-[10px] text-white">Vídeo</p>
                       </div>
                     ) : (
-                      <Image 
-                        src={url} 
-                        alt={`Foto ${index + 1}`} 
-                        fill 
-                        className="object-cover"
-                        referrerPolicy="no-referrer"
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setSelectedPhoto(url)}
+                        className="absolute inset-0 cursor-zoom-in"
+                      >
+                        <Image 
+                          src={url} 
+                          alt={`Foto ${index + 1}`} 
+                          fill 
+                          className="object-cover"
+                          referrerPolicy="no-referrer"
+                        />
+                      </button>
                     )}
                     {isEditing && (
                       <button
@@ -748,6 +755,33 @@ export default function RDODetailPage() {
             <button onClick={() => setError(null)} className="p-1 hover:bg-white/20 rounded-lg">
               <X size={16} />
             </button>
+          </div>
+        )}
+
+        {selectedPhoto && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 p-4 backdrop-blur-sm no-print"
+            onClick={() => setSelectedPhoto(null)}
+          >
+            <button
+              type="button"
+              onClick={() => setSelectedPhoto(null)}
+              className="absolute right-4 top-4 z-10 rounded-xl bg-black/50 p-2 text-white transition-colors hover:bg-black/70"
+            >
+              <X size={20} />
+            </button>
+            <div
+              className="relative h-[85vh] w-full max-w-6xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <Image
+                src={selectedPhoto}
+                alt="Foto ampliada do RDO"
+                fill
+                className="object-contain"
+                referrerPolicy="no-referrer"
+              />
+            </div>
           </div>
         )}
 
