@@ -7,6 +7,7 @@ import {
   Loader2, 
   Save, 
   Trash2, 
+  Pencil,
   CheckCircle2,
   AlertCircle,
   RefreshCw,
@@ -248,6 +249,8 @@ export default function InsumosPage() {
   };
 
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+  // Código do insumo em edição (null = cadastro de novo insumo)
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [newInsumo, setNewInsumo] = useState<Partial<Insumo>>({
     id: '',
     descricao: '',
@@ -258,8 +261,65 @@ export default function InsumosPage() {
     tipo: 'mat'
   });
 
+  const emptyInsumo: Partial<Insumo> = { id: '', descricao: '', unidade: 'un', preco_unitario: 0, preco_sabado: 0, preco_domingo_feriado: 0, tipo: 'mat' };
+
+  const openNewInsumo = () => {
+    setEditingId(null);
+    setNewInsumo(emptyInsumo);
+    setIsAddModalOpen(true);
+  };
+
+  const openEditInsumo = (insumo: Insumo) => {
+    setEditingId(insumo.id);
+    setNewInsumo({ ...insumo });
+    setIsAddModalOpen(true);
+  };
+
+  const closeInsumoModal = () => {
+    setIsAddModalOpen(false);
+    setEditingId(null);
+    setNewInsumo(emptyInsumo);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingId || !newInsumo.descricao?.trim()) return;
+    setIsSaving(true);
+    try {
+      const updates = {
+        descricao: newInsumo.descricao.trim(),
+        unidade: (newInsumo.unidade || '').trim(),
+        tipo: newInsumo.tipo,
+        preco_unitario: roundCurrencyValue(newInsumo.preco_unitario),
+        preco_sabado: roundCurrencyValue(newInsumo.preco_sabado),
+        preco_domingo_feriado: roundCurrencyValue(newInsumo.preco_domingo_feriado),
+      };
+      const { data, error } = await supabase.from('tcpo_insumos').update(updates).eq('id', editingId).select('id');
+      if (error) throw error;
+      if (!data || data.length === 0) {
+        throw new Error('Nenhuma linha foi alterada. Seu usuário pode não ter permissão para editar insumos.');
+      }
+      setInsumos(prev =>
+        prev
+          .map(i => (i.id === editingId ? ({ ...i, ...updates } as Insumo) : i))
+          .sort((a, b) => a.descricao.localeCompare(b.descricao))
+      );
+      closeInsumoModal();
+      setMessage({ text: 'Insumo atualizado com sucesso!', type: 'success' });
+    } catch (err) {
+      console.error('Error updating insumo:', err);
+      const msg = err instanceof Error ? err.message : (err as { message?: string })?.message || 'Erro ao atualizar insumo.';
+      setMessage({ text: msg, type: 'error' });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleAddInsumo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingId) {
+      await handleSaveEdit();
+      return;
+    }
     if (!newInsumo.id || !newInsumo.descricao) return;
 
     setIsSaving(true);
@@ -271,8 +331,7 @@ export default function InsumosPage() {
       if (error) throw error;
       
       setInsumos(prev => [...prev, newInsumo as Insumo].sort((a, b) => a.descricao.localeCompare(b.descricao)));
-      setIsAddModalOpen(false);
-      setNewInsumo({ id: '', descricao: '', unidade: 'un', preco_unitario: 0, tipo: 'mat' });
+      closeInsumoModal();
       setMessage({ text: 'Insumo adicionado com sucesso!', type: 'success' });
     } catch (err) {
       console.error('Error adding insumo:', err);
@@ -570,7 +629,7 @@ export default function InsumosPage() {
             Recalcular Serviços
           </button>
           <button 
-            onClick={() => setIsAddModalOpen(true)}
+            onClick={openNewInsumo}
             className="bg-[#d4ff3f] hover:bg-[#c4ef2f] text-[#0a0a0a] px-6 py-2.5 rounded-2xl text-[10px] font-black uppercase tracking-widest shadow-lg shadow-[#d4ff3f]/10 transition-all flex items-center gap-2"
           >
             <Plus size={18} /> NOVO INSUMO
@@ -582,7 +641,7 @@ export default function InsumosPage() {
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
           <div className="bg-[#1a1a1a] border border-slate-800 w-full max-w-md rounded-3xl overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200">
             <div className="p-6 border-b border-slate-800">
-              <h2 className="text-xl font-black italic uppercase tracking-tight">Novo <span className="text-[#d4ff3f]">Insumo</span></h2>
+              <h2 className="text-xl font-black italic uppercase tracking-tight">{editingId ? 'Editar' : 'Novo'} <span className="text-[#d4ff3f]">Insumo</span></h2>
             </div>
             <form onSubmit={handleAddInsumo} className="p-6 space-y-4">
               <div className="space-y-1">
@@ -590,9 +649,11 @@ export default function InsumosPage() {
                 <input 
                   type="text" 
                   required
+                  disabled={!!editingId}
+                  title={editingId ? 'O código não pode ser alterado: ele é usado nas composições e orçamentos.' : undefined}
                   value={newInsumo.id}
                   onChange={e => setNewInsumo({...newInsumo, id: e.target.value})}
-                  className="w-full bg-[#0a0a0a] border border-slate-800 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:ring-2 focus:ring-[#d4ff3f]/30 transition-all"
+                  className="w-full disabled:opacity-50 bg-[#0a0a0a] border border-slate-800 rounded-2xl px-4 py-3 text-sm text-white outline-none focus:ring-2 focus:ring-[#d4ff3f]/30 transition-all"
                   placeholder="Ex: 01.01.001"
                 />
               </div>
@@ -688,7 +749,7 @@ export default function InsumosPage() {
               <div className="flex gap-3 pt-4">
                 <button 
                   type="button"
-                  onClick={() => setIsAddModalOpen(false)}
+                  onClick={closeInsumoModal}
                   className="flex-1 bg-white/5 hover:bg-white/10 text-white py-3 rounded-2xl text-[10px] font-black uppercase tracking-widest transition-all"
                 >
                   Cancelar
@@ -803,7 +864,7 @@ export default function InsumosPage() {
                     Dom/Fer {getSortIcon('preco_domingo_feriado')}
                   </div>
                 </th>
-                <th className="px-2 py-2 w-[40px]"></th>
+                <th className="px-2 py-2 w-[64px]"></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/50">
@@ -827,7 +888,13 @@ export default function InsumosPage() {
                       <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest truncate">{insumo.id}</p>
                     </td>
                     <td className="px-2 py-1.5 overflow-hidden">
-                      <p className="text-[16px] font-bold text-white truncate" title={insumo.descricao}>{insumo.descricao}</p>
+                      <p
+                        className="text-[16px] font-bold text-white truncate cursor-pointer hover:text-[#d4ff3f]"
+                        title={`${insumo.descricao} (clique duas vezes para editar)`}
+                        onDoubleClick={() => openEditInsumo(insumo)}
+                      >
+                        {insumo.descricao}
+                      </p>
                     </td>
                     <td className="px-2 py-1.5 text-center">
                       <span className="text-[13px] font-black text-slate-400 uppercase tracking-widest">{insumo.unidade}</span>
@@ -885,7 +952,14 @@ export default function InsumosPage() {
                         />
                       </div>
                     </td>
-                    <td className="px-2 py-1.5 text-right">
+                    <td className="px-2 py-1.5 text-right whitespace-nowrap">
+                      <button
+                        onClick={() => openEditInsumo(insumo)}
+                        title="Editar insumo"
+                        className="p-1 text-slate-500 hover:text-[#d4ff3f] transition-colors opacity-60 group-hover:opacity-100"
+                      >
+                        <Pencil size={15} />
+                      </button>
                       <button 
                         onClick={() => handleDeleteInsumo(insumo.id)}
                         className="p-1 text-slate-500 hover:text-rose-500 transition-colors opacity-0 group-hover:opacity-100"
