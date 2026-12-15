@@ -6,7 +6,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
+  CalendarCheck,
+  ClipboardCheck,
   Landmark,
+  Target,
   Layers,
   LayoutDashboard,
   Lock,
@@ -71,11 +74,52 @@ const ADMIN_FINANCE_BRANCHES = [
   },
 ] as const;
 
+const ENGINEERING_BRANCHES = [
+  {
+    title: 'Orçamentos',
+    href: '/finances/budget',
+    icon: Target,
+  },
+  {
+    title: 'RDO Diário',
+    href: '/rdo',
+    icon: ClipboardCheck,
+  },
+  {
+    title: 'Fechamento Mensal',
+    href: '/rdo/fechamentos',
+    icon: CalendarCheck,
+  },
+  {
+    title: 'Serviços (TCPO)',
+    href: '/finances/services',
+    icon: Layers,
+  },
+] as const;
+
+type BranchItem = { title: string; href: string; icon: typeof Layers };
+
+/** Submenus (ramificações) que abrem ao passar o mouse no módulo do painel. */
+const MODULE_BRANCHES: Record<string, { title: string; subtitle: string; adminOnly: boolean; items: readonly BranchItem[] }> = {
+  financeiro: {
+    title: 'Ramificacao Financeira',
+    subtitle: 'Acessos diretos do modulo para administradores.',
+    adminOnly: true,
+    items: ADMIN_FINANCE_BRANCHES,
+  },
+  engenharia: {
+    title: 'Ramificação Engenharia',
+    subtitle: 'Orçamentos, RDO diário e composições.',
+    adminOnly: false,
+    items: ENGINEERING_BRANCHES,
+  },
+};
+
 export default function DashboardPage() {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
-  const [financeBranchOpen, setFinanceBranchOpen] = useState(false);
+  const [branchOpenId, setBranchOpenId] = useState<string | null>(null);
   const [authResolved, setAuthResolved] = useState(false);
   const [audioUnlocked, setAudioUnlocked] = useState(false);
   const audioContextRef = useRef<AudioContext | null>(null);
@@ -163,20 +207,26 @@ export default function DashboardPage() {
   const availableModules = authResolved
     ? HUB_MODULES.filter((module) => canAccessPathForRole(userRole, getModuleHref(module.id)))
     : [];
-  const financeModule = HUB_MODULES.find((module) => module.id === 'financeiro');
-  const financeAngle = financeModule ? (financeModule.angle * Math.PI) / 180 : 0;
-  const financeOffset = MODULE_LABEL_OFFSETS.financeiro ?? { x: 0, y: 0 };
-  const financeAnchor = financeModule
+  const branchItemsFor = (moduleId: string) =>
+    (MODULE_BRANCHES[moduleId]?.items || []).filter((item) => canAccessPathForRole(userRole, item.href));
+  const hasBranch = (moduleId: string | null | undefined) => {
+    if (!moduleId) return false;
+    const branch = MODULE_BRANCHES[moduleId];
+    return Boolean(branch) && (!branch.adminOnly || isAdmin) && branchItemsFor(moduleId).length > 0;
+  };
+  const activeBranchId = branchOpenId && hasBranch(branchOpenId) ? branchOpenId : hasBranch(hoveredId) ? hoveredId : null;
+  const activeBranch = activeBranchId ? MODULE_BRANCHES[activeBranchId] : null;
+  const activeBranchItems = activeBranchId ? branchItemsFor(activeBranchId) : [];
+  const branchModule = HUB_MODULES.find((module) => module.id === activeBranchId);
+  const branchAngle = branchModule ? (branchModule.angle * Math.PI) / 180 : 0;
+  const branchOffset = (activeBranchId && MODULE_LABEL_OFFSETS[activeBranchId]) || { x: 0, y: 0 };
+  const branchAnchor = branchModule
     ? {
-        x: 50 + Math.cos(financeAngle) * 33.5 + financeOffset.x,
-        y: 50 + Math.sin(financeAngle) * 33.5 + financeOffset.y,
+        x: 50 + Math.cos(branchAngle) * 33.5 + branchOffset.x,
+        y: 50 + Math.sin(branchAngle) * 33.5 + branchOffset.y,
       }
     : { x: 50, y: 50 };
-  const showFinanceBranches = isAdmin && (financeBranchOpen || hoveredId === 'financeiro');
-  const highlightedId = showFinanceBranches ? 'financeiro' : hoveredId ?? availableModules[0]?.id ?? null;
-  const financeBranchItems = ADMIN_FINANCE_BRANCHES.filter((item) =>
-    canAccessPathForRole(userRole, item.href)
-  );
+  const highlightedId = activeBranchId ?? hoveredId ?? availableModules[0]?.id ?? null;
 
   const clearFinanceBranchCloseTimer = () => {
     if (financeBranchCloseTimeoutRef.current) {
@@ -185,16 +235,16 @@ export default function DashboardPage() {
     }
   };
 
-  const openFinanceBranch = () => {
+  const openBranch = (moduleId: string) => {
     clearFinanceBranchCloseTimer();
-    setFinanceBranchOpen(true);
-    setHoveredId('financeiro');
+    setBranchOpenId(moduleId);
+    setHoveredId(moduleId);
   };
 
   const scheduleFinanceBranchClose = () => {
     clearFinanceBranchCloseTimer();
     financeBranchCloseTimeoutRef.current = window.setTimeout(() => {
-      setFinanceBranchOpen(false);
+      setBranchOpenId(null);
       setHoveredId(null);
       lastHoveredIdRef.current = null;
     }, 220);
@@ -278,11 +328,11 @@ export default function DashboardPage() {
   const handleModuleHover = (moduleId: string, isAvailable: boolean) => {
     if (!isAvailable) return;
 
-    if (moduleId === 'financeiro' && isAdmin) {
-      openFinanceBranch();
+    if (hasBranch(moduleId)) {
+      openBranch(moduleId);
     } else {
       clearFinanceBranchCloseTimer();
-      setFinanceBranchOpen(false);
+      setBranchOpenId(null);
       setHoveredId(moduleId);
     }
 
@@ -295,13 +345,13 @@ export default function DashboardPage() {
   const handleModuleLeave = (isAvailable: boolean) => {
     if (!isAvailable) return;
 
-    if (hoveredId === 'financeiro' && isAdmin) {
+    if (hasBranch(hoveredId)) {
       scheduleFinanceBranchClose();
       return;
     }
 
     setHoveredId(null);
-    setFinanceBranchOpen(false);
+    setBranchOpenId(null);
     lastHoveredIdRef.current = null;
   };
 
@@ -401,15 +451,15 @@ export default function DashboardPage() {
                 </div>
               </div>
 
-              {showFinanceBranches ? (
+              {activeBranch && activeBranchId ? (
                 <div
                   className="absolute z-20"
                   style={{
-                    left: `calc(${financeAnchor.x}% + 6.8rem)`,
-                    top: `${financeAnchor.y}%`,
+                    left: `calc(${branchAnchor.x}% + 6.8rem)`,
+                    top: `${branchAnchor.y}%`,
                     transform: 'translateY(-50%)',
                   }}
-                  onMouseEnter={openFinanceBranch}
+                  onMouseEnter={() => openBranch(activeBranchId)}
                   onMouseLeave={scheduleFinanceBranchClose}
                 >
                   <div className="absolute left-[-109px] top-1/2 h-[2px] w-[110px] -translate-y-1/2 bg-gradient-to-r from-[#d4ff3f] to-cyan-300 shadow-[0_0_14px_rgba(170,240,255,0.55)]" />
@@ -417,14 +467,14 @@ export default function DashboardPage() {
                   <div className="flex w-[15.75rem] flex-col gap-2 rounded-[28px] border border-cyan-200/20 bg-[#06101f]/90 p-3 shadow-[0_0_36px_rgba(103,200,255,0.18)] backdrop-blur-xl">
                     <div className="px-1">
                       <p className="text-[10px] font-black uppercase tracking-[0.22em] text-cyan-200">
-                        Ramificacao Financeira
+                        {activeBranch.title}
                       </p>
                       <p className="mt-1 text-[11px] leading-tight text-slate-400">
-                        Acessos diretos do modulo para administradores.
+                        {activeBranch.subtitle}
                       </p>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      {financeBranchItems.map((item) => {
+                      {activeBranchItems.map((item) => {
                         const Icon = item.icon;
                         return (
                           <Link
@@ -527,8 +577,7 @@ export default function DashboardPage() {
                 const moduleHref = getModuleHref(module.id);
                 const isAvailable = authResolved && canAccessPathForRole(userRole, moduleHref);
                 const isHighlighted = highlightedId === module.id && isAvailable;
-                const showMobileFinanceBranch =
-                  isAdmin && module.id === 'financeiro' && isAvailable;
+                const showMobileFinanceBranch = isAvailable && hasBranch(module.id);
 
                 const mobileCard = (
                   <motion.div
@@ -570,7 +619,7 @@ export default function DashboardPage() {
                     </div>
                     {showMobileFinanceBranch ? (
                       <div className="mt-3 grid grid-cols-2 gap-2 border-t border-lime-300/10 pt-3">
-                        {financeBranchItems.map((item) => {
+                        {branchItemsFor(module.id).map((item) => {
                           const Icon = item.icon;
                           return (
                             <Link
