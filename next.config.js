@@ -5,7 +5,10 @@ const nextConfig = {
   typescript: {
     ignoreBuildErrors: true,
   },
-  turbopack: {},
+  turbopack: {
+    // Fixa a raiz do projeto: evita "Next.js package not found" quando há outro package-lock.json em pastas acima
+    root: __dirname,
+  },
   images: {
     remotePatterns: [
       {
