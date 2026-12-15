@@ -55,6 +55,7 @@ import {
 } from '@/lib/rdo';
 import SignaturePad from '@/components/rdo/SignaturePad';
 import ClientAccess from '@/components/rdo/ClientAccess';
+import SearchSelect from '@/components/rdo/SearchSelect';
 
 const inp =
   'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:ring-1 focus:ring-[#d4ff3f]/40 disabled:opacity-60';
@@ -594,19 +595,21 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         <section className={`${card} grid grid-cols-1 gap-4 md:grid-cols-4`}>
           <div className="md:col-span-2">
             <label className={lbl}>Cliente</label>
-            <select disabled={!editable} value={form.cliente_nome} onChange={(e) => setCliente(e.target.value)} className={inp}>
-              <option value="">Selecione o cliente…</option>
-              <option value="__novo__">+ Cadastrar novo cliente</option>
-              {form.cliente_nome && !empresas.some((e) => e.nome.toLowerCase() === form.cliente_nome.toLowerCase()) && (
-                <option value={form.cliente_nome}>{form.cliente_nome}</option>
-              )}
-              {empresas.map((e) => (
-                <option key={e.nome} value={e.nome}>
-                  {e.nome}
-                  {e.isCliente ? '' : ' (contato)'}
-                </option>
-              ))}
-            </select>
+            <SearchSelect
+              disabled={!editable}
+              value={form.cliente_nome}
+              onChange={setCliente}
+              placeholder="Digite o nome do cliente…"
+              className={inp}
+              options={[
+                ...(form.cliente_nome && !empresas.some((e) => e.nome.toLowerCase() === form.cliente_nome.toLowerCase())
+                  ? [{ value: form.cliente_nome, label: form.cliente_nome }]
+                  : []),
+                ...empresas.map((e) => ({ value: e.nome, label: e.nome, hint: e.isCliente ? undefined : 'contato' })),
+              ]}
+              createLabel={(t) => (t ? `Cadastrar novo cliente "${t}"` : 'Cadastrar novo cliente')}
+              onCreate={(t) => setNovoContato({ modo: 'cliente', empresa: t, nome: '', email: '', setor: '', celular: '' })}
+            />
           </div>
           <div>
             <label className={lbl}>Relatório nº</label>
