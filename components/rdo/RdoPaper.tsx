@@ -36,7 +36,11 @@ export const PAPER_CSS = `
   .rdo-paper{box-shadow:none;margin:0;page-break-after:always;break-after:page}
   .rdo-paper:last-child{page-break-after:auto;break-after:auto}
   .no-print{display:none!important}
+  /* Modo folha única: tudo numa página só, sem quebra A4 */
+  .rdo-continuous .rdo-paper{page-break-after:auto;break-after:auto;page-break-inside:auto;break-inside:auto}
 }
+.rdo-continuous .rdo-paper{min-height:0;margin-bottom:0}
+.rdo-continuous .rdo-paper+.rdo-paper{border-top:1px dashed #bbb}
 `;
 
 export function Paper({ children, page }: { children: React.ReactNode; page?: string }) {
