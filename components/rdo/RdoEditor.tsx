@@ -267,11 +267,14 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
       const { data, error } = await supabase
         .from('contatos')
         .insert({
+          // Contatos não aceita campos nulos: vão como texto vazio, igual à tela de Contatos
           empresa: novoContato.empresa.trim(),
           nome: novoContato.nome.trim(),
-          email: novoContato.email.trim() || null,
-          setor: novoContato.setor.trim() || null,
-          celular: novoContato.celular.trim() || null,
+          email: novoContato.email.trim(),
+          telefone: '',
+          celular: novoContato.celular.trim(),
+          notas: '',
+          setor: novoContato.setor.trim(),
           categoria: 'Cliente',
         })
         .select('id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id')
