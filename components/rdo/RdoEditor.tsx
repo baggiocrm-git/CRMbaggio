@@ -42,7 +42,7 @@ import {
   formatData,
   formatMinutos,
   linkPortal,
-  mailtoRdo,
+  mensagemEmail,
   materialParcial,
   materialTaxa,
   materialTotal,
@@ -56,6 +56,7 @@ import {
 import SignaturePad from '@/components/rdo/SignaturePad';
 import ClientAccess from '@/components/rdo/ClientAccess';
 import SearchSelect from '@/components/rdo/SearchSelect';
+import EnviarEmailModal, { EmailDraft } from '@/components/rdo/EnviarEmailModal';
 
 const inp =
   'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:ring-1 focus:ring-[#d4ff3f]/40 disabled:opacity-60';
@@ -134,6 +135,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   const [busca, setBusca] = useState<{ index: number; termo: string; results: InsumoRdo[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
+  const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null);
 
   const editable = form ? form.status === 'rascunho' || form.status === 'contestado' : false;
 
@@ -184,6 +186,19 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     };
     load();
   }, [rdoId, carregarContatos]);
+
+  // Atualiza os contatos ao voltar para a aba (ex.: e-mail do solicitante alterado em Contatos)
+  useEffect(() => {
+    const onFocus = () => {
+      if (document.visibilityState === 'visible') carregarContatos();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [carregarContatos]);
 
   // Locais já usados para este cliente
   useEffect(() => {
@@ -462,11 +477,11 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
       const { error } = await supabase.from('rdo_relatorios').update({ status: 'enviado' }).eq('id', id);
       if (error) throw error;
       await recarregar(id);
-      abrirEmail(id);
+      await abrirEmail(id);
       notify(
         'ok',
         solicitante?.usuario_id
-          ? 'RDO enviado. Seu programa de e-mail foi aberto com o link para o cliente assinar.'
+          ? 'RDO enviado para assinatura. Escolha como mandar o e-mail com o link.'
           : 'RDO enviado. Atenção: o solicitante ainda não tem login no portal. Crie o acesso para ele conseguir assinar.'
       );
     } catch (err) {
@@ -476,15 +491,30 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     }
   };
 
-  const abrirEmail = (id: string) => {
+  const abrirEmail = async (id: string) => {
     if (!form) return;
-    window.location.href = mailtoRdo({
-      para: solicitante?.email || '',
-      solicitante: form.solicitante_nome || '',
-      numero: form.numero,
-      data: formatData(form.data),
-      link: linkPortal(`/client/rdos?rdo=${id}`),
-    });
+    // Lê o e-mail atual do solicitante direto do cadastro
+    let email = solicitante?.email || '';
+    if (form.solicitante_id) {
+      const { data } = await supabase.from('contatos').select('email').eq('id', form.solicitante_id).maybeSingle();
+      if (data?.email) email = data.email;
+    }
+    setEmailDraft(
+      mensagemEmail({
+        para: email,
+        solicitante: form.solicitante_nome || '',
+        numero: form.numero,
+        data: formatData(form.data),
+        link: linkPortal(`/client/rdos?rdo=${id}`),
+      })
+    );
+  };
+
+  const salvarEmailSolicitante = async (email: string) => {
+    if (!form?.solicitante_id) return;
+    const { error } = await supabase.from('contatos').update({ email }).eq('id', form.solicitante_id);
+    if (error) notify('error', errMsg(error, 'Erro ao salvar o e-mail.'));
+    await carregarContatos();
   };
 
   const retirar = async () => {
@@ -1184,6 +1214,15 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             </div>
           </div>
         </div>
+      )}
+
+      {emailDraft && (
+        <EnviarEmailModal
+          draft={emailDraft}
+          emailCadastro={solicitante?.email}
+          onClose={() => setEmailDraft(null)}
+          onSalvarEmail={form.solicitante_id ? salvarEmailSolicitante : undefined}
+        />
       )}
 
       {toast && (

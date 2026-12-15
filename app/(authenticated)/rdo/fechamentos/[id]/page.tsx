@@ -18,12 +18,13 @@ import {
   carregarOpcoesClima,
   formatData,
   linkPortal,
-  mailtoRdo,
+  mensagemEmail,
   mesAno,
   normalizarRdo,
 } from '@/lib/rdo';
 import FechamentoSheet from '@/components/rdo/FechamentoSheet';
 import ScaledSheet from '@/components/rdo/ScaledSheet';
+import EnviarEmailModal, { EmailDraft } from '@/components/rdo/EnviarEmailModal';
 
 const errMsg = (err: unknown, fb: string) => (err && typeof err === 'object' && 'message' in err ? String((err as { message: unknown }).message) : fb);
 
@@ -38,6 +39,7 @@ export default function FechamentoDetalhePage() {
   const [contatos, setContatos] = useState<ContatoCliente[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<{ t: 'ok' | 'err'; m: string } | null>(null);
+  const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null);
   const [decisao, setDecisao] = useState<null | { d: 'aprovado' | 'recusado'; nome: string; obs: string }>(null);
 
   const notify = (t: 'ok' | 'err', m: string) => {
@@ -107,7 +109,7 @@ export default function FechamentoDetalhePage() {
 
   const abrirEmail = () => {
     const para = destinatarios.map((c) => c.email).join(',');
-    window.location.href = mailtoRdo({
+    setEmailDraft(mensagemEmail({
       para,
       solicitante: destinatarios[0]?.nome || f.solicitante_nome || '',
       numero: f.numero,
@@ -115,7 +117,7 @@ export default function FechamentoDetalhePage() {
       valor: formatCurrency(Number(f.total_geral || 0)),
       tipo: 'fechamento',
       link: linkPortal(`/client/rdos?fechamento=${f.id}`),
-    });
+    }));
   };
 
   const enviar = async () => {
@@ -128,7 +130,7 @@ export default function FechamentoDetalhePage() {
     }
     await load();
     abrirEmail();
-    notify('ok', destinatarios.length ? 'Fechamento enviado. Seu e-mail foi aberto com o link para aprovação.' : 'Fechamento enviado. Nenhum solicitante deste cliente tem login com e-mail: crie o acesso em um RDO.');
+    notify('ok', destinatarios.length ? 'Fechamento enviado. Escolha como mandar o e-mail com o link.' : 'Fechamento enviado. Nenhum solicitante deste cliente tem login com e-mail: crie o acesso em um RDO.');
   };
 
   const setStatus = async (status: 'rascunho') => {
@@ -349,6 +351,8 @@ export default function FechamentoDetalhePage() {
           </div>
         </div>
       )}
+
+      {emailDraft && <EnviarEmailModal draft={emailDraft} onClose={() => setEmailDraft(null)} />}
 
       {toast && (
         <div className={`fixed bottom-8 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-2xl p-4 text-white shadow-2xl ${toast.t === 'ok' ? 'bg-emerald-600' : 'bg-rose-500'}`}>

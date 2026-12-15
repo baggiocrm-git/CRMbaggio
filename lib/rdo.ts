@@ -309,7 +309,7 @@ export function linkPortal(path: string) {
   return `${origin}${path}`;
 }
 
-export function mailtoRdo(params: {
+export interface EmailParams {
   para: string;
   solicitante: string;
   numero: string;
@@ -318,7 +318,10 @@ export function mailtoRdo(params: {
   assunto?: string;
   tipo?: 'rdo' | 'fechamento';
   valor?: string;
-}) {
+}
+
+/** Assunto e texto do e-mail que leva o cliente ao portal. */
+export function mensagemEmail(params: EmailParams) {
   const primeiroNome = params.solicitante.split(' ')[0] || '';
   const isFech = params.tipo === 'fechamento';
   const assunto =
@@ -340,5 +343,10 @@ export function mailtoRdo(params: {
     '',
     'Construtora Baggio Silveira',
   ].join('\n');
-  return `mailto:${encodeURIComponent(params.para || '')}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(corpo)}`;
+  return { para: params.para, assunto, corpo, link: params.link };
+}
+
+export function mailtoRdo(params: EmailParams) {
+  const m = mensagemEmail(params);
+  return `mailto:${encodeURIComponent(m.para || '')}?subject=${encodeURIComponent(m.assunto)}&body=${encodeURIComponent(m.corpo)}`;
 }

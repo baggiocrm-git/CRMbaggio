@@ -31,6 +31,8 @@ export default function ClientAccess({ contato, onLinked }: { contato: ContatoCl
   }
 
   const textoAcesso = `Acesso ao Portal do Cliente - Construtora Baggio Silveira\nEndereço: ${linkPortal('/login')}\nLogin: ${email}\nSenha: ${senha}`;
+  const assuntoAcesso = 'Seu acesso ao Portal do Cliente - Construtora Baggio Silveira';
+  const corpoAcesso = `Olá, ${contato.nome.split(' ')[0]}.\n\n${textoAcesso}\n\nPor ele você confere e assina os Relatórios Diários de Obra (RDO).\n\nConstrutora Baggio Silveira`;
 
   const criar = async () => {
     setBusy(true);
@@ -140,12 +142,18 @@ export default function ClientAccess({ contato, onLinked }: { contato: ContatoCl
                     <Copy size={12} /> Copiar
                   </button>
                   <a
-                    href={`mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent('Seu acesso ao Portal do Cliente - Construtora Baggio Silveira')}&body=${encodeURIComponent(
-                      `Olá, ${contato.nome.split(' ')[0]}.\n\n${textoAcesso}\n\nPor ele você confere e assina os Relatórios Diários de Obra (RDO).\n\nConstrutora Baggio Silveira`
-                    )}`}
+                    href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(email)}&su=${encodeURIComponent(assuntoAcesso)}&body=${encodeURIComponent(corpoAcesso)}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
                     className="flex items-center gap-1 rounded-xl bg-[#d4ff3f] px-4 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a]"
                   >
-                    <Mail size={12} /> Enviar por e-mail
+                    <Mail size={12} /> Abrir no Gmail
+                  </a>
+                  <a
+                    href={`mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(assuntoAcesso)}&body=${encodeURIComponent(corpoAcesso)}`}
+                    className="flex items-center gap-1 rounded-xl border border-slate-700 px-4 py-2 text-[10px] font-black uppercase tracking-widest"
+                  >
+                    <Mail size={12} /> Outlook
                   </a>
                 </div>
               </>
