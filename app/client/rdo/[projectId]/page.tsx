@@ -19,6 +19,7 @@ import {
 import { supabase } from '@/lib/supabase';
 import { RDO, Project } from '@/lib/types';
 import { motion, AnimatePresence } from 'motion/react';
+import ClientServiceReports from '@/components/projects/ClientServiceReports';
 
 const CLIENT_PORTAL_CLOSE_LOGOUT_KEY = 'client-portal-force-logout';
 const CLIENT_PORTAL_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
@@ -31,6 +32,7 @@ export default function ClientRDOPage() {
   const [loading, setLoading] = useState(true);
   const [selectedRdo, setSelectedRdo] = useState<RDO | null>(null);
   const [isClosingApp, setIsClosingApp] = useState(false);
+  const [clientName, setClientName] = useState('');
 
   useEffect(() => {
     const checkAuth = async () => {
@@ -39,6 +41,9 @@ export default function ClientRDOPage() {
         router.push('/login');
         return;
       }
+      setClientName(
+        (user.user_metadata?.full_name as string | undefined) || (user.user_metadata?.name as string | undefined) || ''
+      );
       fetchData(user.id);
     };
 
@@ -187,6 +192,8 @@ export default function ClientRDOPage() {
       </div>
 
       <div className="max-w-3xl mx-auto px-4 pt-8">
+        <ClientServiceReports projectId={project.id} defaultSignerName={clientName} />
+
         <div className="mb-8">
           <h2 className="text-2xl font-black text-white tracking-tight italic">
             Relatórios <span className="text-[#d4ff3f]">Diários</span>

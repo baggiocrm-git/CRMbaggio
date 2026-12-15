@@ -84,7 +84,9 @@ export default function ProjectCard({ project, index, onEdit, onDelete }: Projec
             <div className="flex items-center justify-between text-[11px]">
               <div className="flex items-center gap-1.5 text-slate-500">
                 <DollarSign size={12} />
-                <span className="font-bold uppercase tracking-widest text-[9px]">Orçamento</span>
+                <span className="font-bold uppercase tracking-widest text-[9px]">
+                  {project.modalidade_contratacao === 'por_relatorio' ? 'Aprovado (relatórios)' : 'Orçamento'}
+                </span>
               </div>
               <span className="font-black text-white">{formatCurrency(project.orcamento)}</span>
             </div>
@@ -125,6 +127,14 @@ export default function ProjectCard({ project, index, onEdit, onDelete }: Projec
               >
                 Relatório Diário (RDO)
               </Link>
+              {project.modalidade_contratacao === 'por_relatorio' && (
+                <Link
+                  href={`/projects/${project.id}/relatorios`}
+                  className="w-full py-2 rounded-xl border text-[9px] font-black uppercase tracking-widest transition-all flex items-center justify-center gap-2 bg-[#0a0a0a] border-slate-800/50 text-slate-400 hover:text-[#d4ff3f] hover:border-[#d4ff3f]/30"
+                >
+                  Relatórios de Serviços (por relatório)
+                </Link>
+              )}
             </div>
           </div>
         </motion.div>

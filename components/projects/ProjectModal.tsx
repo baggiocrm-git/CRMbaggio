@@ -63,7 +63,7 @@ export default function ProjectModal({ isOpen, onClose, onSuccess, project }: Pr
     if (isOpen) fetchClients();
   }, [isOpen]);
 
-  const { register, handleSubmit, reset, control, formState: { errors, isSubmitting } } = useForm<Partial<Project>>({
+  const { register, handleSubmit, reset, control, watch, formState: { errors, isSubmitting } } = useForm<Partial<Project>>({
     defaultValues: {
       nome: '',
       id_contrato: '',
@@ -74,8 +74,12 @@ export default function ProjectModal({ isOpen, onClose, onSuccess, project }: Pr
       fase: '',
       liquidez: 0,
       cliente_id: '',
+      modalidade_contratacao: 'orcamento_previo',
     }
   });
+
+  const modalidade = watch('modalidade_contratacao') || 'orcamento_previo';
+  const isPorRelatorio = modalidade === 'por_relatorio';
 
   useEffect(() => {
     if (project) {
@@ -89,6 +93,7 @@ export default function ProjectModal({ isOpen, onClose, onSuccess, project }: Pr
         fase: project.fase || '',
         liquidez: project.liquidez,
         cliente_id: project.cliente_id || '',
+        modalidade_contratacao: project.modalidade_contratacao || 'orcamento_previo',
       });
     } else {
       reset({
@@ -101,6 +106,7 @@ export default function ProjectModal({ isOpen, onClose, onSuccess, project }: Pr
         fase: '',
         liquidez: 0,
         cliente_id: '',
+        modalidade_contratacao: 'orcamento_previo',
       });
     }
   }, [project, reset, isOpen]);
@@ -113,6 +119,7 @@ export default function ProjectModal({ isOpen, onClose, onSuccess, project }: Pr
         gasto: data.gasto ? parseFloat(data.gasto.toString().replace(',', '.')) : 0,
         liquidez: data.liquidez ? parseInt(data.liquidez.toString()) : 0,
         cliente_id: data.cliente_id && data.cliente_id.trim() !== '' ? data.cliente_id : null,
+        modalidade_contratacao: data.modalidade_contratacao || 'orcamento_previo',
       };
 
       if (project) {
@@ -203,12 +210,37 @@ export default function ProjectModal({ isOpen, onClose, onSuccess, project }: Pr
                 />
               </div>
 
+              <div className="space-y-2 md:col-span-2">
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Modalidade de Contratação</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {([
+                    { value: 'orcamento_previo', title: 'Orçamento prévio', hint: 'Executa após orçamento aprovado' },
+                    { value: 'por_relatorio', title: 'Por relatório', hint: 'Relatório de serviços vale como orçamento aprovado' },
+                  ] as const).map((opt) => (
+                    <label
+                      key={opt.value}
+                      className={`cursor-pointer rounded-2xl border px-4 py-3 transition-all ${
+                        modalidade === opt.value
+                          ? 'border-[#d4ff3f] bg-[#d4ff3f]/10'
+                          : 'border-slate-800/50 bg-[#0a0a0a] hover:border-slate-700'
+                      }`}
+                    >
+                      <input type="radio" value={opt.value} {...register('modalidade_contratacao')} className="sr-only" />
+                      <p className={`text-xs font-black uppercase tracking-widest ${modalidade === opt.value ? 'text-[#d4ff3f]' : 'text-white'}`}>{opt.title}</p>
+                      <p className="text-[10px] font-bold text-slate-500 mt-0.5">{opt.hint}</p>
+                    </label>
+                  ))}
+                </div>
+              </div>
+
               <div className="space-y-2">
-                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Orçamento (R$)</label>
+                <label className="text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">
+                  {isPorRelatorio ? 'Valor estimado (opcional)' : 'Orçamento (R$)'}
+                </label>
                 <Controller
                   name="orcamento"
                   control={control}
-                  rules={{ required: true }}
+                  rules={{ required: !isPorRelatorio }}
                   render={({ field }) => (
                     <CustomCurrencyInput
                       value={field.value}
@@ -221,6 +253,9 @@ export default function ProjectModal({ isOpen, onClose, onSuccess, project }: Pr
                     />
                   )}
                 />
+                {isPorRelatorio && (
+                  <span className="text-slate-500 text-[9px] font-bold ml-1 block">Atualizado automaticamente com a soma dos relatórios aprovados.</span>
+                )}
                 {errors.orcamento && <span className="text-rose-500 text-[9px] font-black uppercase tracking-widest ml-1">Obrigatório</span>}
               </div>
 

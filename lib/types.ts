@@ -1,5 +1,11 @@
 export type ProjectStatus = 'Planejamento' | 'Em Andamento' | 'Atrasado' | 'Concluído';
 
+/**
+ * orcamento_previo: o serviço só começa com orçamento aprovado (fluxo antigo).
+ * por_relatorio: o relatório de serviços executados funciona como orçamento aprovado.
+ */
+export type ModalidadeContratacao = 'orcamento_previo' | 'por_relatorio';
+
 export interface TCPOItem {
   id: string;
   categoria: string;
@@ -99,7 +105,50 @@ export interface Project {
   localizacao?: string;
   fase?: string;
   cliente_id?: string;
+  modalidade_contratacao?: ModalidadeContratacao;
   has_rdo?: boolean;
   created_at: string;
   updated_at: string;
+}
+
+export type RelatorioServicoStatus = 'rascunho' | 'enviado' | 'aprovado' | 'recusado';
+
+export interface RelatorioServico {
+  id: string;
+  projeto_id: string;
+  numero: number;
+  titulo: string;
+  periodo_inicio: string | null;
+  periodo_fim: string | null;
+  observacoes: string | null;
+  cliente_nome: string | null;
+  prazo_pagamento_dias: number;
+  status: RelatorioServicoStatus;
+  total_mo: number;
+  total_mat: number;
+  total_eq: number;
+  total_geral: number;
+  enviado_em: string | null;
+  decidido_em: string | null;
+  decidido_por_nome: string | null;
+  decisao_observacao: string | null;
+  conta_receber_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RelatorioServicoItem {
+  id?: string;
+  relatorio_id?: string;
+  tcpo_id: string | null;
+  descricao: string;
+  unidade: string | null;
+  quantidade: number;
+  custo_unit_mo: number;
+  custo_unit_mat: number;
+  custo_unit_eq: number;
+  bdi: number;
+  composicao: CompositionItem[];
+  observacao?: string | null;
+  ordem: number;
 }
