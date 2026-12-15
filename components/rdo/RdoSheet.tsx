@@ -1,0 +1,301 @@
+'use client';
+
+import React from 'react';
+import {
+  FUNCOES_PADRAO,
+  OpcaoClima,
+  Rdo,
+  diaDaSemana,
+  equipeTotalHoras,
+  equipeValor,
+  formatData,
+  formatMinutos,
+  hhmm,
+  iconeClima,
+  materialParcial,
+  materialTaxa,
+  materialTotal,
+  minutosTrabalhados,
+  rdoTotais,
+} from '@/lib/rdo';
+import { Assinaturas, Paper } from '@/components/rdo/RdoPaper';
+
+const n2 = (v: number) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const brl = (v: number) => `R$${n2(v)}`;
+const qtd = (v: number) => (Number(v) || 0).toLocaleString('pt-BR', { maximumFractionDigits: 2 });
+
+interface Props {
+  rdo: Rdo;
+  clima: OpcaoClima[];
+  responsavelCargo?: string;
+}
+
+/** Folha A4 do RDO diário, no layout do modelo R2140-26. */
+export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
+  const totais = rdoTotais(rdo);
+  const funcoesExtras = rdo.equipe.map((e) => e.funcao).filter((f) => f && !FUNCOES_PADRAO.some((p) => p.toLowerCase() === f.toLowerCase()));
+  const colunas = [...FUNCOES_PADRAO, ...Array.from(new Set(funcoesExtras))];
+  const qtdPorFuncao = (funcao: string) =>
+    rdo.equipe.filter((e) => e.funcao.toLowerCase() === funcao.toLowerCase()).reduce((acc, e) => acc + (Number(e.quantidade) || 0), 0);
+  const atividades = rdo.atividades.length ? rdo.atividades : [''];
+
+  return (
+    <Paper page="Página 1">
+      <h1>RELATÓRIO DIÁRIO DE OBRA (RDO)</h1>
+      <table>
+        <tbody>
+          <tr>
+            <td className="lbl">Cliente</td>
+            <td>{rdo.cliente_nome}</td>
+            <td className="lbl">Relatório nº</td>
+            <td className="c" style={{ width: '28mm' }}>{rdo.numero}</td>
+          </tr>
+          <tr>
+            <td className="lbl">Solicitante</td>
+            <td>{rdo.solicitante_nome}</td>
+            <td className="lbl">Data do relatório</td>
+            <td className="c">{formatData(rdo.data)}</td>
+          </tr>
+          <tr>
+            <td className="lbl">Local</td>
+            <td>{rdo.local}</td>
+            <td className="lbl">Dia da semana</td>
+            <td className="c">
+              {diaDaSemana(rdo.data)}
+              {rdo.feriado ? ' (feriado)' : ''}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <div style={{ display: 'flex', gap: '12mm' }}>
+        <table style={{ flex: 1.1 }}>
+          <thead>
+            <tr>
+              <th style={{ textAlign: 'left' }}>Horário de trabalho</th>
+              <th>Entrada</th>
+              <th>Saída</th>
+              <th>Horas Trab.</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Hora trabalhada</td>
+              <td className="c">{hhmm(rdo.hora_entrada)}</td>
+              <td className="c">{hhmm(rdo.hora_saida)}</td>
+              <td className="c" rowSpan={2}>
+                {formatMinutos(minutosTrabalhados(rdo))}
+              </td>
+            </tr>
+            <tr>
+              <td>Intervalo</td>
+              <td className="c">{hhmm(rdo.intervalo_inicio)}</td>
+              <td className="c">{hhmm(rdo.intervalo_fim)}</td>
+            </tr>
+          </tbody>
+        </table>
+        <table style={{ flex: 1 }}>
+          <thead>
+            <tr>
+              <th style={{ textAlign: 'left' }}>Condição climática</th>
+              <th>Tempo</th>
+              <th>Condição</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Manhã</td>
+              <td className="c">
+                {iconeClima(clima, 'tempo', rdo.clima_manha_tempo)} {rdo.clima_manha_tempo}
+              </td>
+              <td className="c">{rdo.clima_manha_condicao}</td>
+            </tr>
+            <tr>
+              <td>Tarde</td>
+              <td className="c">
+                {iconeClima(clima, 'tempo', rdo.clima_tarde_tempo)} {rdo.clima_tarde_tempo}
+              </td>
+              <td className="c">{rdo.clima_tarde_condicao}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <table>
+        <tbody>
+          <tr>
+            <td className="sec" colSpan={colunas.length}>
+              Mão de obra
+            </td>
+          </tr>
+          <tr>
+            {colunas.map((c) => (
+              <td key={c} className="c">
+                {c}
+              </td>
+            ))}
+          </tr>
+          <tr>
+            {colunas.map((c) => (
+              <td key={c} className="c">
+                {qtdPorFuncao(c) || ''}
+              </td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
+
+      <table>
+        <tbody>
+          <tr>
+            <td className="sec" colSpan={2}>
+              1 - Atividades
+            </td>
+          </tr>
+          {atividades.map((a, i) => (
+            <tr key={i}>
+              <td style={{ width: '8mm' }}>1.{i + 1}</td>
+              <td>{a}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <table>
+        <tbody>
+          <tr>
+            <td className="sec">2 - Comentários</td>
+          </tr>
+          <tr>
+            <td style={{ height: '5mm', whiteSpace: 'pre-wrap' }}>{rdo.comentarios}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <table>
+        <tbody>
+          <tr>
+            <td className="sec" colSpan={7}>
+              3 - Valores Homem Hora
+            </td>
+          </tr>
+          <tr>
+            <td className="c">Função</td>
+            <td className="c">Quant.</td>
+            <td className="c">Unid.</td>
+            <td className="c">Horas trab.</td>
+            <td className="c">Total horas</td>
+            <td className="c">Valor Unitario</td>
+            <td className="c">Valor Total</td>
+          </tr>
+          {rdo.equipe.map((e, i) => (
+            <tr key={i}>
+              <td>{e.funcao}</td>
+              <td className="c">{qtd(e.quantidade)}</td>
+              <td className="c">h</td>
+              <td className="c">{n2(e.horas)}</td>
+              <td className="r">{n2(equipeTotalHoras(e))}</td>
+              <td className="r">{n2(e.valor_unit)}</td>
+              <td className="r">{n2(equipeValor(e))}</td>
+            </tr>
+          ))}
+          <tr>
+            <td colSpan={6} className="c">
+              Total Mão de Obra
+            </td>
+            <td className="r">{brl(totais.maoObra)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <table>
+        <tbody>
+          <tr>
+            <td className="sec" colSpan={8}>
+              4 - Valores Materiais / Equipamentos
+            </td>
+          </tr>
+          <tr>
+            <td className="c" colSpan={2}>
+              Descrição dos materiais / equipamentos
+            </td>
+            <td className="c">Quant.</td>
+            <td className="c">Unid.</td>
+            <td className="c">Unit.</td>
+            <td className="c">Parcial</td>
+            <td className="c">tx adm</td>
+            <td className="c">Valor Total</td>
+          </tr>
+          {rdo.materiais.map((m, i) => (
+            <tr key={i}>
+              <td style={{ width: '8mm' }}>4.{i + 1}</td>
+              <td>
+                {m.descricao}
+                {m.nota_fiscal ? ` (NF ${m.nota_fiscal})` : ''}
+              </td>
+              <td className="r">{n2(m.quantidade)}</td>
+              <td className="c">{m.unidade}</td>
+              <td className="r">{n2(m.valor_unit)}</td>
+              <td className="r">{n2(materialParcial(m))}</td>
+              <td className="r">{n2(materialTaxa(m, rdo.taxa_adm_percent))}</td>
+              <td className="r">{n2(materialTotal(m, rdo.taxa_adm_percent))}</td>
+            </tr>
+          ))}
+          <tr>
+            <td colSpan={7} className="c">
+              Total Materiais / Equipamentos
+            </td>
+            <td className="r">{brl(totais.materiais)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <table>
+        <tbody>
+          <tr>
+            <td className="sec" colSpan={2}>
+              5 - Valores totais
+            </td>
+          </tr>
+          <tr>
+            <td className="c">Total Geral para Mão de Obra, Materiais e Equipamentos</td>
+            <td className="r b" style={{ width: '28mm' }}>
+              {brl(totais.geral)}
+            </td>
+          </tr>
+        </tbody>
+      </table>
+
+      <table style={{ marginBottom: 0 }}>
+        <tbody>
+          <tr>
+            <td className="sec">6 - Fotos</td>
+          </tr>
+        </tbody>
+      </table>
+      <div className="fotos">
+        {rdo.fotos.length === 0 && <div style={{ gridColumn: '1 / -1', height: '10mm' }} />}
+        {rdo.fotos.map((url, i) =>
+          /\.(mp4|mov|webm)$/i.test(url) ? (
+            <div key={i} className="c" style={{ height: '20mm', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+              Vídeo anexado ({i + 1})
+            </div>
+          ) : (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img key={i} src={url} alt={`Foto ${i + 1}`} referrerPolicy="no-referrer" />
+          )
+        )}
+      </div>
+
+      <Assinaturas
+        empresa={{ nome: rdo.assinatura_empresa_nome, img: rdo.assinatura_empresa_img, em: rdo.assinatura_empresa_em, cargo: responsavelCargo }}
+        cliente={{
+          nome: rdo.assinatura_cliente_nome || rdo.solicitante_nome,
+          img: rdo.status === 'assinado' ? rdo.assinatura_cliente_img : null,
+          em: rdo.status === 'assinado' ? rdo.assinatura_cliente_em : null,
+          pendente: rdo.status === 'contestado' ? 'contestado pelo cliente' : undefined,
+        }}
+      />
+    </Paper>
+  );
+}

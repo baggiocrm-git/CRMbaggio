@@ -23,7 +23,8 @@ import {
   ClipboardList,
   Calendar,
   BarChart3,
-  ReceiptText
+  ReceiptText,
+  ClipboardCheck,
 } from 'lucide-react';
 
 interface NavItem {
@@ -55,6 +56,7 @@ const navItems: NavGroup[] = [
   ]},
   { group: 'ENGENHARIA', items: [
     { name: 'Projetos', icon: Briefcase, href: '/projects' },
+    { name: 'RDO Diário', icon: ClipboardCheck, href: '/rdo' },
     { name: 'Orçamento', icon: Target, href: '/finances/budget' },
     { name: 'Insumos', icon: ClipboardList, href: '/finances/insumos' },
     { name: 'Serviços', icon: Layers, href: '/finances/services' },

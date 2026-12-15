@@ -216,20 +216,13 @@ export default function LoginPage() {
 
       const userRole = getRoleFromUser(data.user);
       if (userRole === 'Cliente') {
-        // Fetch the project linked to this client
-        const { data: projectData } = await supabase
-          .from('projetos')
-          .select('id')
-          .eq('cliente_id', data.user.id)
-          .limit(1)
-          .single();
-        
-        if (projectData) {
-          router.push(`/client/rdo/${projectData.id}`);
-        } else {
-          // If no project linked, maybe show a message or just go to dashboard (which will likely deny access)
-          router.push(getDefaultPathForRole(userRole));
+        // Link do e-mail (ex.: /client/rdos?rdo=...) volta para onde o cliente queria ir
+        const next = new URLSearchParams(window.location.search).get('next') || '';
+        if (next.startsWith('/client/') || next.startsWith('/imprimir/')) {
+          router.push(next);
+          return;
         }
+        router.push('/client/rdos');
       } else {
         router.push(getDefaultPathForRole(userRole));
       }

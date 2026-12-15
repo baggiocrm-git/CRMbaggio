@@ -71,17 +71,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         }
 
         if (userRole === 'Cliente') {
-          const { data: projectData } = await supabase
-            .from('projetos')
-            .select('id')
-            .eq('cliente_id', userData.id)
-            .single();
-
-          if (projectData) {
-            router.push(`/client/rdo/${projectData.id}`);
-          } else {
-            setLoading(false);
-          }
+          router.push('/client/rdos');
           return;
         }
 

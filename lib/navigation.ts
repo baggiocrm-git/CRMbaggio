@@ -106,7 +106,7 @@ export const HUB_MODULES: HubModule[] = [
     href: '/projects',
     description: 'Projetos, acompanhamento de obra e execução.',
     angle: 270,
-    matcherPrefixes: ['/projects'],
+    matcherPrefixes: ['/projects', '/rdo'],
   },
   {
     id: 'agenda',

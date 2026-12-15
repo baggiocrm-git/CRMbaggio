@@ -126,11 +126,18 @@ export default function ProjectRDOPage() {
             </p>
           </div>
           <Link
-            href={`/projects/${id}/rdo/new`}
+            href="/rdo/novo"
             className="ml-auto flex items-center gap-2 rounded-2xl bg-[#d4ff3f] px-6 py-3 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] shadow-lg shadow-[#d4ff3f]/10 transition-all hover:bg-[#c4ef2f] active:scale-[0.98]"
           >
-            <Plus size={16} /> Novo RDO
+            <Plus size={16} /> Novo RDO (por cliente)
           </Link>
+        </div>
+        <div className="mb-6 rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs font-bold text-amber-300">
+          Estes são os RDOs antigos desta obra, mantidos para consulta. Os novos RDOs são feitos por cliente, em{' '}
+          <Link href="/rdo" className="underline">
+            RDO Diário
+          </Link>
+          , com homem-hora, valores e assinatura online do cliente.
         </div>
 
         {rdos.length === 0 ? (

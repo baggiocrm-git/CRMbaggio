@@ -1,0 +1,1195 @@
+'use client';
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Camera,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Lock,
+  Mail,
+  PenLine,
+  Plus,
+  RotateCcw,
+  Save,
+  Send,
+  Trash2,
+  UserPlus,
+  X,
+} from 'lucide-react';
+import { supabase } from '@/lib/supabase';
+import { formatCurrency } from '@/lib/utils';
+import {
+  ContatoCliente,
+  FUNCOES_PADRAO,
+  InsumoRdo,
+  OpcaoClima,
+  Rdo,
+  RdoConfig,
+  RdoEquipeItem,
+  RdoMaterialItem,
+  RDO_STATUS_LABEL,
+  RDO_STATUS_STYLE,
+  carregarConfig,
+  carregarOpcoesClima,
+  diaDaSemana,
+  equipeTotalHoras,
+  equipeValor,
+  formatData,
+  formatMinutos,
+  linkPortal,
+  mailtoRdo,
+  materialParcial,
+  materialTaxa,
+  materialTotal,
+  minutosTrabalhados,
+  normalizarRdo,
+  precoPorDia,
+  proximoNumero,
+  rdoTotais,
+  tipoDiaLabel,
+} from '@/lib/rdo';
+import SignaturePad from '@/components/rdo/SignaturePad';
+import ClientAccess from '@/components/rdo/ClientAccess';
+
+const inp =
+  'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:ring-1 focus:ring-[#d4ff3f]/40 disabled:opacity-60';
+const lbl = 'mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500';
+const card = 'rounded-3xl border border-slate-800/50 bg-[#1a1a1a] p-5';
+const secTitle = 'mb-3 text-[10px] font-black uppercase tracking-widest text-[#d4ff3f]';
+
+const errMsg = (err: unknown, fallback: string) => {
+  const m = err && typeof err === 'object' && 'message' in err ? String((err as { message: unknown }).message) : fallback;
+  if (m.includes('rdo_relatorios_numero_key') || m.includes('duplicate key')) return 'Já existe um RDO com este número.';
+  return m;
+};
+const num = (v: string) => {
+  const n = Number(String(v).replace(',', '.'));
+  return Number.isFinite(n) ? n : 0;
+};
+
+type Form = Omit<Rdo, 'id' | 'total_mao_obra' | 'total_materiais' | 'total_geral'> & { id?: string };
+
+const hoje = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const vazio = (taxa: number): Form => ({
+  numero: '',
+  cliente_nome: '',
+  solicitante_id: null,
+  solicitante_nome: '',
+  setor: '',
+  local: '',
+  data: hoje(),
+  feriado: false,
+  hora_entrada: '07:30',
+  hora_saida: '17:30',
+  intervalo_inicio: '12:00',
+  intervalo_fim: '13:00',
+  clima_manha_tempo: 'bom',
+  clima_manha_condicao: 'estável',
+  clima_tarde_tempo: 'bom',
+  clima_tarde_condicao: 'estável',
+  equipe: [],
+  atividades: [''],
+  comentarios: '',
+  materiais: [],
+  taxa_adm_percent: taxa,
+  fotos: [],
+  status: 'rascunho',
+  assinatura_empresa_nome: null,
+  assinatura_empresa_img: null,
+  assinatura_empresa_em: null,
+  enviado_em: null,
+  assinatura_cliente_nome: null,
+  assinatura_cliente_img: null,
+  assinatura_cliente_em: null,
+  contestacao: null,
+  fechamento_id: null,
+});
+
+export default function RdoEditor({ rdoId }: { rdoId?: string }) {
+  const router = useRouter();
+  const [form, setForm] = useState<Form | null>(null);
+  const [config, setConfig] = useState<RdoConfig>({ taxa_adm_percent: 56, responsavel_nome: '', responsavel_cargo: '' });
+  const [clima, setClima] = useState<OpcaoClima[]>([]);
+  const [contatos, setContatos] = useState<ContatoCliente[]>([]);
+  const [maoDeObra, setMaoDeObra] = useState<InsumoRdo[]>([]);
+  const [locais, setLocais] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [toast, setToast] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
+  const [novoContato, setNovoContato] = useState<null | { modo: 'cliente' | 'solicitante'; empresa: string; nome: string; email: string; setor: string; celular: string }>(null);
+  const [assinando, setAssinando] = useState(false);
+  const [assinaturaImg, setAssinaturaImg] = useState<string | null>(null);
+  const [assinaturaNome, setAssinaturaNome] = useState('');
+  const [busca, setBusca] = useState<{ index: number; termo: string; results: InsumoRdo[] } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+
+  const editable = form ? form.status === 'rascunho' || form.status === 'contestado' : false;
+
+  const notify = (type: 'ok' | 'error', text: string) => {
+    setToast({ type, text });
+    setTimeout(() => setToast(null), type === 'ok' ? 4000 : 8000);
+  };
+
+  // ------------------------------------------------------------- carga
+  const carregarContatos = useCallback(async () => {
+    const { data } = await supabase
+      .from('contatos')
+      .select('id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id')
+      .order('empresa')
+      .order('nome');
+    setContatos(((data as ContatoCliente[]) || []).filter((c) => (c.empresa || '').trim()));
+  }, []);
+
+  useEffect(() => {
+    const load = async () => {
+      setLoading(true);
+      try {
+        const [cfg, opcoes, mo] = await Promise.all([
+          carregarConfig(),
+          carregarOpcoesClima(),
+          supabase.from('tcpo_insumos').select('*').eq('tipo', 'mo').order('descricao').limit(2000),
+          carregarContatos(),
+        ]);
+        setConfig(cfg);
+        setClima(opcoes);
+        setMaoDeObra((mo.data as InsumoRdo[]) || []);
+
+        if (rdoId) {
+          const { data, error } = await supabase.from('rdo_relatorios').select('*').eq('id', rdoId).single();
+          if (error) throw error;
+          setForm(normalizarRdo(data));
+        } else {
+          const base = vazio(cfg.taxa_adm_percent);
+          base.numero = await proximoNumero(base.data);
+          base.assinatura_empresa_nome = cfg.responsavel_nome || null;
+          setForm(base);
+        }
+      } catch (err) {
+        notify('error', errMsg(err, 'Erro ao carregar o RDO.'));
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
+  }, [rdoId, carregarContatos]);
+
+  // Locais já usados para este cliente
+  useEffect(() => {
+    const cliente = form?.cliente_nome;
+    if (!cliente) return;
+    supabase
+      .from('rdo_relatorios')
+      .select('local')
+      .ilike('cliente_nome', cliente)
+      .not('local', 'is', null)
+      .limit(200)
+      .then(({ data }) => setLocais(Array.from(new Set(((data as { local: string }[]) || []).map((d) => d.local).filter(Boolean)))));
+  }, [form?.cliente_nome]);
+
+  // ------------------------------------------------------------- derivados
+  const empresas = useMemo(() => {
+    const map = new Map<string, boolean>();
+    contatos.forEach((c) => {
+      const isCliente = (c.categoria || '').toLowerCase().includes('client');
+      map.set(c.empresa.trim(), (map.get(c.empresa.trim()) || false) || isCliente);
+    });
+    return Array.from(map.entries())
+      .sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]))
+      .map(([nome, isCliente]) => ({ nome, isCliente }));
+  }, [contatos]);
+
+  const solicitantes = useMemo(
+    () => contatos.filter((c) => form && c.empresa.trim().toLowerCase() === form.cliente_nome.trim().toLowerCase()),
+    [contatos, form]
+  );
+  const solicitante = contatos.find((c) => c.id === form?.solicitante_id) || null;
+
+  const minutos = form ? minutosTrabalhados(form) : 0;
+  const horasDia = Math.round((minutos / 60) * 100) / 100;
+  const totais = form ? rdoTotais(form) : { maoObra: 0, materiais: 0, geral: 0 };
+  const tempos = clima.filter((c) => c.tipo === 'tempo' && c.ativo);
+  const condicoes = clima.filter((c) => c.tipo === 'condicao' && c.ativo);
+
+  // ------------------------------------------------------------- edição
+  const set = (patch: Partial<Form>) => {
+    setForm((f) => (f ? { ...f, ...patch } : f));
+    setDirty(true);
+  };
+
+  /** Recalcula o valor do homem-hora quando muda a data ou o feriado. */
+  const reprecificar = (equipe: RdoEquipeItem[], data: string, feriado: boolean) =>
+    equipe.map((e) => {
+      const ins = maoDeObra.find((m) => m.id === e.insumo_id);
+      return ins ? { ...e, valor_unit: precoPorDia(ins, data, feriado) } : e;
+    });
+
+  const setData = async (data: string) => {
+    if (!form) return;
+    const patch: Partial<Form> = { data, equipe: reprecificar(form.equipe, data, form.feriado) };
+    if (!rdoId && form.numero.slice(-2) !== data.slice(2, 4)) patch.numero = await proximoNumero(data);
+    set(patch);
+  };
+
+  const setFeriado = (feriado: boolean) => form && set({ feriado, equipe: reprecificar(form.equipe, form.data, feriado) });
+
+  const setCliente = (nome: string) => {
+    if (nome === '__novo__') {
+      setNovoContato({ modo: 'cliente', empresa: '', nome: '', email: '', setor: '', celular: '' });
+      return;
+    }
+    set({ cliente_nome: nome, solicitante_id: null, solicitante_nome: '', setor: '' });
+  };
+
+  const setSolicitante = (id: string) => {
+    if (id === '__novo__') {
+      setNovoContato({ modo: 'solicitante', empresa: form?.cliente_nome || '', nome: '', email: '', setor: '', celular: '' });
+      return;
+    }
+    const c = contatos.find((x) => x.id === id);
+    set({ solicitante_id: c?.id || null, solicitante_nome: c?.nome || '', setor: c?.setor || '' });
+  };
+
+  const salvarContato = async () => {
+    if (!novoContato || !novoContato.empresa.trim() || !novoContato.nome.trim()) return;
+    setBusy('contato');
+    try {
+      const { data, error } = await supabase
+        .from('contatos')
+        .insert({
+          empresa: novoContato.empresa.trim(),
+          nome: novoContato.nome.trim(),
+          email: novoContato.email.trim() || null,
+          setor: novoContato.setor.trim() || null,
+          celular: novoContato.celular.trim() || null,
+          categoria: 'Cliente',
+        })
+        .select('id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id')
+        .single();
+      if (error) throw error;
+      await carregarContatos();
+      const c = data as ContatoCliente;
+      set({ cliente_nome: c.empresa, solicitante_id: c.id, solicitante_nome: c.nome, setor: c.setor || '' });
+      setNovoContato(null);
+    } catch (err) {
+      notify('error', errMsg(err, 'Erro ao cadastrar contato.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // Equipe (mão de obra / homem-hora)
+  const addFuncao = (insumoId?: string) => {
+    if (!form) return;
+    const ins = maoDeObra.find((m) => m.id === insumoId);
+    set({
+      equipe: [
+        ...form.equipe,
+        {
+          insumo_id: ins?.id || null,
+          funcao: ins?.descricao || '',
+          quantidade: 1,
+          horas: horasDia,
+          valor_unit: ins ? precoPorDia(ins, form.data, form.feriado) : 0,
+        },
+      ],
+    });
+  };
+  const updEquipe = (i: number, patch: Partial<RdoEquipeItem>) =>
+    form && set({ equipe: form.equipe.map((e, idx) => (idx === i ? { ...e, ...patch } : e)) });
+  const escolherFuncao = (i: number, insumoId: string) => {
+    if (!form) return;
+    const ins = maoDeObra.find((m) => m.id === insumoId);
+    if (!ins) return;
+    updEquipe(i, { insumo_id: ins.id, funcao: ins.descricao, valor_unit: precoPorDia(ins, form.data, form.feriado) });
+  };
+
+  // Materiais / equipamentos
+  const addMaterial = (tipo: 'eq' | 'mat') =>
+    form &&
+    set({
+      materiais: [
+        ...form.materiais,
+        { insumo_id: null, tipo, descricao: '', quantidade: 1, unidade: tipo === 'eq' ? 'dia' : 'un', valor_unit: 0, nota_fiscal: null },
+      ],
+    });
+  const updMaterial = (i: number, patch: Partial<RdoMaterialItem>) =>
+    form && set({ materiais: form.materiais.map((m, idx) => (idx === i ? { ...m, ...patch } : m)) });
+
+  useEffect(() => {
+    if (!busca || busca.termo.trim().length < 2 || !form) return;
+    const tipo = form.materiais[busca.index]?.tipo || 'eq';
+    const t = setTimeout(async () => {
+      const { data } = await supabase
+        .from('tcpo_insumos')
+        .select('*')
+        .eq('tipo', tipo)
+        .or(`descricao.ilike.%${busca.termo.replace(/[,()]/g, ' ')}%,id.ilike.%${busca.termo.replace(/[,()]/g, ' ')}%`)
+        .limit(8);
+      setBusca((b) => (b && b.termo === busca.termo ? { ...b, results: (data as InsumoRdo[]) || [] } : b));
+    }, 250);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busca?.termo, busca?.index]);
+
+  // Fotos
+  const enviarFotos = async (files: FileList | null) => {
+    if (!files || !form) return;
+    setUploading(true);
+    try {
+      const novas: string[] = [];
+      for (const file of Array.from(files)) {
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('projeto_id', `rdo-clientes/${(form.cliente_nome || 'sem-cliente').replace(/[^a-zA-Z0-9]/g, '_')}`);
+        fd.append('rdo_id', form.numero || 'novo');
+        const res = await fetch('/api/rdo/photos/upload', { method: 'POST', body: fd, credentials: 'include' });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.success) throw new Error(body.error || `Falha no envio de ${file.name}`);
+        novas.push(body.url);
+      }
+      set({ fotos: [...form.fotos, ...novas] });
+    } catch (err) {
+      notify('error', errMsg(err, 'Erro ao enviar fotos.'));
+    } finally {
+      setUploading(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  // ------------------------------------------------------------- persistência
+  const validar = () => {
+    if (!form) return 'Formulário vazio.';
+    if (!form.numero.trim()) return 'Informe o número do relatório.';
+    if (!form.cliente_nome.trim()) return 'Escolha o cliente.';
+    if (!form.solicitante_nome?.trim()) return 'Escolha o solicitante.';
+    if (!form.data) return 'Informe a data do relatório.';
+    if (form.equipe.some((e) => !e.funcao.trim())) return 'Escolha a função de todas as linhas de mão de obra.';
+    if (form.materiais.some((m) => !m.descricao.trim())) return 'Preencha a descrição de todos os materiais/equipamentos.';
+    return null;
+  };
+
+  const salvar = async (silencioso = false): Promise<string | null> => {
+    if (!form) return null;
+    if (!editable) return form.id || null;
+    const erro = validar();
+    if (erro) {
+      notify('error', erro);
+      return null;
+    }
+    setBusy('save');
+    try {
+      const payload = {
+        numero: form.numero.trim().toUpperCase(),
+        cliente_nome: form.cliente_nome.trim(),
+        solicitante_id: form.solicitante_id,
+        solicitante_nome: form.solicitante_nome?.trim() || null,
+        setor: form.setor?.trim() || null,
+        local: form.local?.trim() || null,
+        data: form.data,
+        feriado: form.feriado,
+        hora_entrada: form.hora_entrada || null,
+        hora_saida: form.hora_saida || null,
+        intervalo_inicio: form.intervalo_inicio || null,
+        intervalo_fim: form.intervalo_fim || null,
+        clima_manha_tempo: form.clima_manha_tempo,
+        clima_manha_condicao: form.clima_manha_condicao,
+        clima_tarde_tempo: form.clima_tarde_tempo,
+        clima_tarde_condicao: form.clima_tarde_condicao,
+        equipe: form.equipe,
+        atividades: form.atividades.map((a) => a.trim()).filter(Boolean),
+        comentarios: form.comentarios?.trim() || null,
+        materiais: form.materiais,
+        taxa_adm_percent: form.taxa_adm_percent,
+        fotos: form.fotos,
+        assinatura_empresa_nome: form.assinatura_empresa_nome,
+        assinatura_empresa_img: form.assinatura_empresa_img,
+        assinatura_empresa_em: form.assinatura_empresa_em,
+      };
+      let id = form.id;
+      if (id) {
+        const { error } = await supabase.from('rdo_relatorios').update(payload).eq('id', id);
+        if (error) throw error;
+      } else {
+        const { data, error } = await supabase.from('rdo_relatorios').insert(payload).select('id').single();
+        if (error) throw error;
+        id = data.id as string;
+        setForm((f) => (f ? { ...f, id } : f));
+        window.history.replaceState(null, '', `/rdo/${id}`);
+      }
+      setDirty(false);
+      if (!silencioso) notify('ok', 'RDO salvo.');
+      return id || null;
+    } catch (err) {
+      notify('error', errMsg(err, 'Erro ao salvar o RDO.'));
+      return null;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const recarregar = async (id: string) => {
+    const { data } = await supabase.from('rdo_relatorios').select('*').eq('id', id).single();
+    if (data) setForm(normalizarRdo(data));
+    setDirty(false);
+  };
+
+  const enviar = async () => {
+    if (!form) return;
+    if (totais.geral <= 0) {
+      notify('error', 'O RDO está sem valores. Inclua mão de obra ou materiais antes de enviar.');
+      return;
+    }
+    if (!form.assinatura_empresa_img && !window.confirm('O RDO ainda não foi assinado pela construtora. Enviar assim mesmo?')) return;
+    const id = await salvar(true);
+    if (!id) return;
+    setBusy('send');
+    try {
+      const { error } = await supabase.from('rdo_relatorios').update({ status: 'enviado' }).eq('id', id);
+      if (error) throw error;
+      await recarregar(id);
+      abrirEmail(id);
+      notify(
+        'ok',
+        solicitante?.usuario_id
+          ? 'RDO enviado. Seu programa de e-mail foi aberto com o link para o cliente assinar.'
+          : 'RDO enviado. Atenção: o solicitante ainda não tem login no portal. Crie o acesso para ele conseguir assinar.'
+      );
+    } catch (err) {
+      notify('error', errMsg(err, 'Erro ao enviar.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const abrirEmail = (id: string) => {
+    if (!form) return;
+    window.location.href = mailtoRdo({
+      para: solicitante?.email || '',
+      solicitante: form.solicitante_nome || '',
+      numero: form.numero,
+      data: formatData(form.data),
+      link: linkPortal(`/client/rdos?rdo=${id}`),
+    });
+  };
+
+  const retirar = async () => {
+    if (!form?.id || !window.confirm('Retirar o RDO da assinatura do cliente e voltar para edição?')) return;
+    setBusy('reopen');
+    const { error } = await supabase.from('rdo_relatorios').update({ status: 'rascunho' }).eq('id', form.id);
+    setBusy(null);
+    if (error) notify('error', errMsg(error, 'Erro ao retirar.'));
+    else await recarregar(form.id);
+  };
+
+  const excluir = async () => {
+    if (!form?.id || !window.confirm(`Excluir o RDO ${form.numero}? Esta ação não pode ser desfeita.`)) return;
+    const { error } = await supabase.from('rdo_relatorios').delete().eq('id', form.id);
+    if (error) notify('error', errMsg(error, 'Erro ao excluir.'));
+    else router.push('/rdo');
+  };
+
+  const confirmarAssinaturaEmpresa = () => {
+    if (!assinaturaImg || !assinaturaNome.trim()) return;
+    set({ assinatura_empresa_img: assinaturaImg, assinatura_empresa_nome: assinaturaNome.trim(), assinatura_empresa_em: new Date().toISOString() });
+    setAssinando(false);
+  };
+
+  // ------------------------------------------------------------- UI
+  if (loading || !form) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        {loading ? <Loader2 className="animate-spin text-[#d4ff3f]" size={32} /> : <p className="text-sm text-rose-400">{toast?.text || 'RDO não encontrado.'}</p>}
+      </div>
+    );
+  }
+
+  const opcoesMo = (atual: RdoEquipeItem) => {
+    const lista = [...maoDeObra];
+    // Funções padrão primeiro
+    lista.sort((a, b) => {
+      const ia = FUNCOES_PADRAO.findIndex((f) => a.descricao.toLowerCase().startsWith(f.toLowerCase().replace('.', '')));
+      const ib = FUNCOES_PADRAO.findIndex((f) => b.descricao.toLowerCase().startsWith(f.toLowerCase().replace('.', '')));
+      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.descricao.localeCompare(b.descricao);
+    });
+    if (atual.insumo_id && !lista.some((m) => m.id === atual.insumo_id)) {
+      lista.unshift({ id: atual.insumo_id, descricao: atual.funcao, unidade: 'h', preco_unitario: atual.valor_unit, tipo: 'mo' });
+    }
+    return lista;
+  };
+
+  return (
+    <div className="min-h-screen bg-[#0a0a0a] pb-32 text-white">
+      <div className="mx-auto max-w-6xl space-y-5 px-4 pt-8 sm:px-6">
+        {/* Cabeçalho */}
+        <div className="flex flex-wrap items-center gap-4">
+          <button
+            onClick={() => {
+              if (dirty && !window.confirm('Há alterações não salvas. Sair mesmo assim?')) return;
+              router.push('/rdo');
+            }}
+            className="rounded-xl p-2 text-slate-400 hover:bg-[#1a1a1a] hover:text-white"
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <div>
+            <h1 className="text-2xl font-black italic tracking-tight">
+              Relatório Diário de Obra <span className="text-[#d4ff3f]">{form.numero}</span>
+            </h1>
+            <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">
+              {form.cliente_nome || 'Novo RDO'} {form.data && `· ${formatData(form.data)} · ${diaDaSemana(form.data)}`}
+            </p>
+          </div>
+          <span className={`rounded-full border px-3 py-1 text-[9px] font-black uppercase tracking-widest ${RDO_STATUS_STYLE[form.status]}`}>
+            {RDO_STATUS_LABEL[form.status]}
+          </span>
+          {!editable && (
+            <span className="flex items-center gap-1 text-[10px] font-bold text-slate-500">
+              <Lock size={12} /> Edição bloqueada
+            </span>
+          )}
+          {form.id && (
+            <Link
+              href={`/imprimir/rdo/${form.id}`}
+              target="_blank"
+              className="ml-auto flex items-center gap-2 rounded-xl border border-slate-700 px-4 py-2 text-[10px] font-black uppercase tracking-widest hover:border-[#d4ff3f]/50"
+            >
+              <FileText size={14} /> Ver / PDF
+            </Link>
+          )}
+        </div>
+
+        {form.status === 'contestado' && (
+          <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4">
+            <p className="text-[10px] font-black uppercase tracking-widest text-rose-400">
+              Contestado por {form.assinatura_cliente_nome} em {form.assinatura_cliente_em ? new Date(form.assinatura_cliente_em).toLocaleString('pt-BR') : ''}
+            </p>
+            <p className="mt-1 text-sm font-bold text-rose-200">{form.contestacao}</p>
+            <p className="mt-1 text-[10px] text-slate-400">Corrija e envie de novo para assinatura.</p>
+          </div>
+        )}
+        {form.status === 'assinado' && (
+          <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm font-bold text-emerald-300">
+            <CheckCircle2 size={16} className="mr-2 inline" />
+            Aceite do serviço assinado por {form.assinatura_cliente_nome} em{' '}
+            {form.assinatura_cliente_em ? new Date(form.assinatura_cliente_em).toLocaleString('pt-BR') : ''}.
+            {form.fechamento_id && <span className="ml-1 text-slate-300">Incluído em fechamento mensal.</span>}
+          </div>
+        )}
+
+        {/* Identificação */}
+        <section className={`${card} grid grid-cols-1 gap-4 md:grid-cols-4`}>
+          <div className="md:col-span-2">
+            <label className={lbl}>Cliente</label>
+            <select disabled={!editable} value={form.cliente_nome} onChange={(e) => setCliente(e.target.value)} className={inp}>
+              <option value="">Selecione o cliente…</option>
+              <option value="__novo__">+ Cadastrar novo cliente</option>
+              {form.cliente_nome && !empresas.some((e) => e.nome.toLowerCase() === form.cliente_nome.toLowerCase()) && (
+                <option value={form.cliente_nome}>{form.cliente_nome}</option>
+              )}
+              {empresas.map((e) => (
+                <option key={e.nome} value={e.nome}>
+                  {e.nome}
+                  {e.isCliente ? '' : ' (contato)'}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className={lbl}>Relatório nº</label>
+            <input disabled={!editable} value={form.numero} onChange={(e) => set({ numero: e.target.value })} className={`${inp} font-black`} placeholder="R2141-26" />
+          </div>
+          <div>
+            <label className={lbl}>Data do relatório</label>
+            <input disabled={!editable} type="date" value={form.data} onChange={(e) => setData(e.target.value)} className={inp} />
+          </div>
+
+          <div className="md:col-span-2">
+            <label className={lbl}>Solicitante</label>
+            <select
+              disabled={!editable || !form.cliente_nome}
+              value={form.solicitante_id || ''}
+              onChange={(e) => setSolicitante(e.target.value)}
+              className={inp}
+            >
+              <option value="">{form.cliente_nome ? 'Selecione o solicitante…' : 'Escolha o cliente primeiro'}</option>
+              <option value="__novo__">+ Cadastrar novo solicitante desta empresa</option>
+              {form.solicitante_id && !solicitante && <option value={form.solicitante_id}>{form.solicitante_nome}</option>}
+              {solicitantes.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.nome}
+                  {c.setor ? ` — ${c.setor}` : ''}
+                </option>
+              ))}
+            </select>
+            {solicitante && (
+              <div className="mt-1 flex flex-wrap items-center gap-3 text-[10px] text-slate-500">
+                <span>{solicitante.email || 'sem e-mail cadastrado'}</span>
+                <ClientAccess contato={solicitante} onLinked={() => carregarContatos()} />
+              </div>
+            )}
+          </div>
+          <div>
+            <label className={lbl}>Dia da semana</label>
+            <div className={`${inp} flex items-center justify-between`}>
+              <span className="font-bold capitalize">{diaDaSemana(form.data)}</span>
+              <label className="flex items-center gap-1 text-[9px] font-black uppercase text-slate-400">
+                <input type="checkbox" disabled={!editable} checked={form.feriado} onChange={(e) => setFeriado(e.target.checked)} /> Feriado
+              </label>
+            </div>
+          </div>
+          <div>
+            <label className={lbl}>Setor do solicitante</label>
+            <input disabled={!editable} value={form.setor || ''} onChange={(e) => set({ setor: e.target.value })} className={inp} />
+          </div>
+          <div className="md:col-span-4">
+            <label className={lbl}>Local do serviço</label>
+            <input
+              disabled={!editable}
+              list="rdo-locais"
+              value={form.local || ''}
+              onChange={(e) => set({ local: e.target.value })}
+              className={inp}
+              placeholder="Ex.: Área da Logística CS - Armazém Central"
+            />
+            <datalist id="rdo-locais">
+              {locais.map((l) => (
+                <option key={l} value={l} />
+              ))}
+            </datalist>
+          </div>
+        </section>
+
+        {/* Jornada e clima */}
+        <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+          <section className={card}>
+            <p className={secTitle}>Horário de trabalho</p>
+            <div className="grid grid-cols-[1fr_1fr_1fr] items-end gap-3">
+              <span className="text-[10px] font-bold text-slate-400">Hora trabalhada</span>
+              <div>
+                <label className={lbl}>Entrada</label>
+                <input disabled={!editable} type="time" value={form.hora_entrada?.slice(0, 5) || ''} onChange={(e) => set({ hora_entrada: e.target.value })} className={inp} />
+              </div>
+              <div>
+                <label className={lbl}>Saída</label>
+                <input disabled={!editable} type="time" value={form.hora_saida?.slice(0, 5) || ''} onChange={(e) => set({ hora_saida: e.target.value })} className={inp} />
+              </div>
+              <span className="text-[10px] font-bold text-slate-400">Intervalo</span>
+              <div>
+                <input disabled={!editable} type="time" value={form.intervalo_inicio?.slice(0, 5) || ''} onChange={(e) => set({ intervalo_inicio: e.target.value })} className={inp} />
+              </div>
+              <div>
+                <input disabled={!editable} type="time" value={form.intervalo_fim?.slice(0, 5) || ''} onChange={(e) => set({ intervalo_fim: e.target.value })} className={inp} />
+              </div>
+            </div>
+            <div className="mt-3 flex items-center justify-between rounded-xl bg-[#0a0a0a] px-3 py-2">
+              <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">Horas trabalhadas</span>
+              <span className="text-lg font-black text-[#d4ff3f]">{formatMinutos(minutos)}</span>
+            </div>
+          </section>
+
+          <section className={card}>
+            <p className={secTitle}>Condição climática</p>
+            {(['manha', 'tarde'] as const).map((p) => (
+              <div key={p} className="mb-3 grid grid-cols-[60px_1fr_1fr] items-center gap-3">
+                <span className="text-[10px] font-bold text-slate-400">{p === 'manha' ? 'Manhã' : 'Tarde'}</span>
+                <select
+                  disabled={!editable}
+                  value={(p === 'manha' ? form.clima_manha_tempo : form.clima_tarde_tempo) || ''}
+                  onChange={(e) => set(p === 'manha' ? { clima_manha_tempo: e.target.value } : { clima_tarde_tempo: e.target.value })}
+                  className={inp}
+                >
+                  <option value="">Tempo…</option>
+                  {tempos.map((t) => (
+                    <option key={t.id} value={t.nome}>
+                      {t.nome}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  disabled={!editable}
+                  value={(p === 'manha' ? form.clima_manha_condicao : form.clima_tarde_condicao) || ''}
+                  onChange={(e) => set(p === 'manha' ? { clima_manha_condicao: e.target.value } : { clima_tarde_condicao: e.target.value })}
+                  className={inp}
+                >
+                  <option value="">Condição…</option>
+                  {condicoes.map((t) => (
+                    <option key={t.id} value={t.nome}>
+                      {t.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            ))}
+            <p className="text-[9px] text-slate-600">As opções de tempo e condição são cadastradas em RDO › Cadastros.</p>
+          </section>
+        </div>
+
+        {/* Mão de obra + valores homem-hora */}
+        <section className={card}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className={`${secTitle} mb-0`}>Mão de obra e 3 - Valores homem-hora</p>
+            <span className="text-[9px] font-bold uppercase text-slate-500">
+              Valores do cadastro de insumos · {tipoDiaLabel(form.data, form.feriado)}
+            </span>
+          </div>
+          {maoDeObra.length === 0 && (
+            <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-bold text-amber-300">
+              Nenhum insumo de mão de obra (tipo MO) cadastrado. Cadastre Encarregado, Oficial, Ajudante etc. em Insumos com o valor da hora.
+            </p>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="text-[9px] font-black uppercase tracking-widest text-slate-500">
+                  <th className="py-1 pr-2">Função</th>
+                  <th className="w-20 px-1 py-1 text-center">Quant.</th>
+                  <th className="w-12 px-1 py-1 text-center">Unid.</th>
+                  <th className="w-24 px-1 py-1 text-center">Horas trab.</th>
+                  <th className="w-24 px-1 py-1 text-right">Total horas</th>
+                  <th className="w-28 px-1 py-1 text-right">Valor unit.</th>
+                  <th className="w-28 px-1 py-1 text-right">Valor total</th>
+                  <th className="w-8" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/50">
+                {form.equipe.map((e, i) => (
+                  <tr key={i}>
+                    <td className="py-1 pr-2">
+                      <select disabled={!editable} value={e.insumo_id || ''} onChange={(ev) => escolherFuncao(i, ev.target.value)} className={inp}>
+                        <option value="">Escolha a função…</option>
+                        {opcoesMo(e).map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.descricao}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="px-1 py-1">
+                      <input disabled={!editable} type="number" min={0} step={1} value={e.quantidade} onChange={(ev) => updEquipe(i, { quantidade: num(ev.target.value) })} className={`${inp} text-center`} />
+                    </td>
+                    <td className="px-1 py-1 text-center text-slate-400">h</td>
+                    <td className="px-1 py-1">
+                      <input disabled={!editable} type="number" min={0} step={0.25} value={e.horas} onChange={(ev) => updEquipe(i, { horas: num(ev.target.value) })} className={`${inp} text-center`} />
+                    </td>
+                    <td className="px-1 py-1 text-right font-bold">{equipeTotalHoras(e).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
+                    <td className="px-1 py-1 text-right text-slate-300">{formatCurrency(e.valor_unit)}</td>
+                    <td className="px-1 py-1 text-right font-black text-[#d4ff3f]">{formatCurrency(equipeValor(e))}</td>
+                    <td className="px-1 py-1 text-right">
+                      {editable && (
+                        <button onClick={() => set({ equipe: form.equipe.filter((_, idx) => idx !== i) })} className="text-slate-500 hover:text-rose-500">
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            {editable ? (
+              <div className="flex flex-wrap gap-2">
+                {FUNCOES_PADRAO.map((f) => {
+                  const ins = maoDeObra.find((m) => m.descricao.toLowerCase().startsWith(f.toLowerCase().replace('.', '')));
+                  return (
+                    <button
+                      key={f}
+                      onClick={() => addFuncao(ins?.id)}
+                      className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 hover:border-[#d4ff3f]/40 hover:text-[#d4ff3f]"
+                      title={ins ? `${ins.descricao} · ${formatCurrency(precoPorDia(ins, form.data, form.feriado))}/h` : 'Não encontrado nos insumos: escolha na lista'}
+                    >
+                      + {f}
+                    </button>
+                  );
+                })}
+                <button onClick={() => addFuncao()} className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 hover:text-[#d4ff3f]">
+                  + Outra função
+                </button>
+              </div>
+            ) : (
+              <span />
+            )}
+            <span className="text-sm font-black">
+              Total mão de obra: <span className="text-[#d4ff3f]">{formatCurrency(totais.maoObra)}</span>
+            </span>
+          </div>
+          <p className="mt-2 text-[9px] text-slate-600">
+            Horas trab. começa com a jornada do dia ({horasDia.toLocaleString('pt-BR')} h); ajuste por função quando alguém trabalhou menos.
+          </p>
+        </section>
+
+        {/* Atividades e comentários */}
+        <section className={card}>
+          <p className={secTitle}>1 - Atividades</p>
+          <div className="space-y-2">
+            {form.atividades.map((a, i) => (
+              <div key={i} className="flex items-center gap-2">
+                <span className="w-8 text-[10px] font-black text-slate-500">1.{i + 1}</span>
+                <input
+                  disabled={!editable}
+                  value={a}
+                  onChange={(e) => set({ atividades: form.atividades.map((x, idx) => (idx === i ? e.target.value : x)) })}
+                  className={inp}
+                  placeholder="Ex.: Troca de fechadura de porta"
+                />
+                {editable && form.atividades.length > 1 && (
+                  <button onClick={() => set({ atividades: form.atividades.filter((_, idx) => idx !== i) })} className="text-slate-500 hover:text-rose-500">
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+          {editable && (
+            <button onClick={() => set({ atividades: [...form.atividades, ''] })} className="mt-2 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-[#d4ff3f]">
+              + Atividade
+            </button>
+          )}
+          <p className={`${secTitle} mt-5`}>2 - Comentários</p>
+          <textarea
+            disabled={!editable}
+            rows={2}
+            value={form.comentarios || ''}
+            onChange={(e) => set({ comentarios: e.target.value })}
+            className={`${inp} resize-none`}
+            placeholder="Observações e detalhes do dia"
+          />
+        </section>
+
+        {/* Materiais / equipamentos */}
+        <section className={card}>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <p className={`${secTitle} mb-0`}>4 - Valores materiais / equipamentos</p>
+            <span className="text-[9px] font-bold uppercase text-slate-500">Taxa administrativa fixa: {form.taxa_adm_percent.toLocaleString('pt-BR')}%</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="text-[9px] font-black uppercase tracking-widest text-slate-500">
+                  <th className="w-24 py-1 pr-1">Tipo</th>
+                  <th className="py-1 pr-2">Descrição</th>
+                  <th className="w-20 px-1 py-1 text-center">Quant.</th>
+                  <th className="w-16 px-1 py-1 text-center">Unid.</th>
+                  <th className="w-24 px-1 py-1 text-right">Unit.</th>
+                  <th className="w-24 px-1 py-1 text-right">Parcial</th>
+                  <th className="w-20 px-1 py-1 text-right">Tx adm</th>
+                  <th className="w-24 px-1 py-1 text-right">Total</th>
+                  <th className="w-8" />
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/50">
+                {form.materiais.map((m, i) => (
+                  <tr key={i} className="align-top">
+                    <td className="py-1 pr-1">
+                      <span className={`rounded-md px-2 py-0.5 text-[9px] font-black uppercase ${m.tipo === 'eq' ? 'bg-purple-500/15 text-purple-300' : 'bg-orange-500/15 text-orange-300'}`}>
+                        {m.tipo === 'eq' ? 'Equip. (aluguel)' : 'Material'}
+                      </span>
+                    </td>
+                    <td className="relative py-1 pr-2">
+                      <input
+                        disabled={!editable}
+                        value={m.descricao}
+                        onChange={(e) => {
+                          updMaterial(i, { descricao: e.target.value, insumo_id: null });
+                          setBusca({ index: i, termo: e.target.value, results: [] });
+                        }}
+                        onBlur={() => setTimeout(() => setBusca((b) => (b?.index === i ? null : b)), 200)}
+                        className={inp}
+                        placeholder={m.tipo === 'eq' ? 'Buscar equipamento cadastrado…' : 'Material conforme a nota fiscal'}
+                      />
+                      {m.tipo === 'mat' && (
+                        <input
+                          disabled={!editable}
+                          value={m.nota_fiscal || ''}
+                          onChange={(e) => updMaterial(i, { nota_fiscal: e.target.value })}
+                          className={`${inp} mt-1`}
+                          placeholder="Nº da nota fiscal (para conferência)"
+                        />
+                      )}
+                      {busca?.index === i && busca.results.length > 0 && (
+                        <div className="absolute left-0 right-2 top-full z-30 overflow-hidden rounded-xl border border-slate-700 bg-[#1a1a1a] shadow-2xl">
+                          {busca.results.map((r) => (
+                            <button
+                              key={r.id}
+                              onMouseDown={(ev) => ev.preventDefault()}
+                              onClick={() => {
+                                updMaterial(i, { insumo_id: r.id, descricao: r.descricao, unidade: r.unidade || m.unidade, valor_unit: Number(r.preco_unitario) || 0 });
+                                setBusca(null);
+                              }}
+                              className="flex w-full justify-between gap-2 border-b border-slate-800 px-3 py-2 text-left text-xs last:border-none hover:bg-[#2a2a2a]"
+                            >
+                              <span className="font-bold">{r.descricao}</span>
+                              <span className="shrink-0 text-slate-400">
+                                {formatCurrency(Number(r.preco_unitario) || 0)}/{r.unidade}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-1 py-1">
+                      <input disabled={!editable} type="number" min={0} step={0.01} value={m.quantidade} onChange={(e) => updMaterial(i, { quantidade: num(e.target.value) })} className={`${inp} text-center`} />
+                    </td>
+                    <td className="px-1 py-1">
+                      <input disabled={!editable} value={m.unidade} onChange={(e) => updMaterial(i, { unidade: e.target.value })} className={`${inp} text-center`} />
+                    </td>
+                    <td className="px-1 py-1">
+                      <input disabled={!editable} type="number" min={0} step={0.01} value={m.valor_unit} onChange={(e) => updMaterial(i, { valor_unit: num(e.target.value) })} className={`${inp} text-right`} />
+                    </td>
+                    <td className="px-1 py-1.5 text-right">{formatCurrency(materialParcial(m))}</td>
+                    <td className="px-1 py-1.5 text-right text-slate-400">{formatCurrency(materialTaxa(m, form.taxa_adm_percent))}</td>
+                    <td className="px-1 py-1.5 text-right font-black text-[#d4ff3f]">{formatCurrency(materialTotal(m, form.taxa_adm_percent))}</td>
+                    <td className="px-1 py-1.5 text-right">
+                      {editable && (
+                        <button onClick={() => set({ materiais: form.materiais.filter((_, idx) => idx !== i) })} className="text-slate-500 hover:text-rose-500">
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            {editable ? (
+              <div className="flex gap-2">
+                <button onClick={() => addMaterial('eq')} className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 hover:text-[#d4ff3f]">
+                  + Equipamento (aluguel)
+                </button>
+                <button onClick={() => addMaterial('mat')} className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 hover:text-[#d4ff3f]">
+                  + Material (nota fiscal)
+                </button>
+              </div>
+            ) : (
+              <span />
+            )}
+            <span className="text-sm font-black">
+              Total materiais / equipamentos: <span className="text-[#d4ff3f]">{formatCurrency(totais.materiais)}</span>
+            </span>
+          </div>
+        </section>
+
+        {/* Fotos */}
+        <section className={card}>
+          <div className="mb-3 flex items-center justify-between">
+            <p className={`${secTitle} mb-0`}>6 - Fotos</p>
+            {editable && (
+              <button
+                onClick={() => fileRef.current?.click()}
+                disabled={uploading}
+                className="flex items-center gap-2 rounded-lg bg-[#d4ff3f]/10 px-3 py-1.5 text-[10px] font-black uppercase text-[#d4ff3f] hover:bg-[#d4ff3f]/20 disabled:opacity-50"
+              >
+                {uploading ? <Loader2 size={14} className="animate-spin" /> : <Camera size={14} />} Adicionar fotos
+              </button>
+            )}
+          </div>
+          <input ref={fileRef} type="file" accept="image/*" multiple className="hidden" onChange={(e) => enviarFotos(e.target.files)} />
+          {form.fotos.length === 0 ? (
+            <p className="text-xs text-slate-600">Nenhuma foto. Adicione quantas forem necessárias.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {form.fotos.map((url, i) => (
+                <div key={url} className="group relative aspect-[4/3] overflow-hidden rounded-xl border border-slate-800">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={url} alt={`Foto ${i + 1}`} className="h-full w-full object-cover" referrerPolicy="no-referrer" />
+                  {editable && (
+                    <button
+                      onClick={() => set({ fotos: form.fotos.filter((_, idx) => idx !== i) })}
+                      className="absolute right-1 top-1 rounded-lg bg-rose-500 p-1 text-white opacity-0 group-hover:opacity-100"
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Assinatura da construtora */}
+        <section className={`${card} flex flex-wrap items-center justify-between gap-4`}>
+          <div>
+            <p className={`${secTitle} mb-1`}>Assinatura da construtora</p>
+            {form.assinatura_empresa_img ? (
+              <div className="flex items-center gap-4">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={form.assinatura_empresa_img} alt="Assinatura" className="h-12 rounded bg-white px-2" />
+                <span className="text-xs text-slate-300">
+                  {form.assinatura_empresa_nome} · {form.assinatura_empresa_em ? new Date(form.assinatura_empresa_em).toLocaleString('pt-BR') : ''}
+                </span>
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">Ainda não assinado pela construtora.</p>
+            )}
+          </div>
+          {editable && (
+            <button
+              onClick={() => {
+                setAssinaturaNome(form.assinatura_empresa_nome || config.responsavel_nome || '');
+                setAssinaturaImg(null);
+                setAssinando(true);
+              }}
+              className="flex items-center gap-2 rounded-xl border border-slate-700 px-4 py-2 text-[10px] font-black uppercase tracking-widest hover:border-[#d4ff3f]/50"
+            >
+              <PenLine size={14} /> {form.assinatura_empresa_img ? 'Assinar de novo' : 'Assinar como construtora'}
+            </button>
+          )}
+        </section>
+      </div>
+
+      {/* Rodapé */}
+      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-slate-800/50 bg-[#111]/95 backdrop-blur">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-5 px-4 py-3 sm:px-6">
+          <div className="flex gap-5 text-[9px] font-black uppercase tracking-widest text-slate-500">
+            <div>
+              Mão de obra <p className="text-sm text-blue-400">{formatCurrency(totais.maoObra)}</p>
+            </div>
+            <div>
+              Mat./Equip. <p className="text-sm text-orange-400">{formatCurrency(totais.materiais)}</p>
+            </div>
+            <div>
+              5 - Total geral <p className="text-lg text-[#d4ff3f]">{formatCurrency(totais.geral)}</p>
+            </div>
+          </div>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {editable && form.id && (
+              <button onClick={excluir} disabled={!!busy} className="px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-rose-500">
+                Excluir
+              </button>
+            )}
+            {editable && (
+              <>
+                <button
+                  onClick={() => salvar()}
+                  disabled={!!busy}
+                  className="flex items-center gap-2 rounded-xl border border-slate-700 px-4 py-2 text-[10px] font-black uppercase tracking-widest hover:border-[#d4ff3f]/50 disabled:opacity-50"
+                >
+                  {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Salvar{dirty ? ' *' : ''}
+                </button>
+                <button
+                  onClick={enviar}
+                  disabled={!!busy}
+                  className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
+                >
+                  {busy === 'send' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Enviar para assinatura
+                </button>
+              </>
+            )}
+            {form.status === 'enviado' && form.id && (
+              <>
+                <button onClick={retirar} disabled={!!busy} className="flex items-center gap-1 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-white">
+                  <RotateCcw size={12} /> Retirar e editar
+                </button>
+                <button
+                  onClick={() => abrirEmail(form.id!)}
+                  className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a]"
+                >
+                  <Mail size={14} /> Reenviar e-mail
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Novo cliente / solicitante */}
+      {novoContato && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-md space-y-3 rounded-3xl border border-slate-800 bg-[#1a1a1a] p-6">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-black">
+                <UserPlus size={18} /> {novoContato.modo === 'cliente' ? 'Novo cliente' : `Novo solicitante · ${novoContato.empresa}`}
+              </h3>
+              <button onClick={() => setNovoContato(null)} className="text-slate-500 hover:text-white">
+                <X size={18} />
+              </button>
+            </div>
+            {novoContato.modo === 'cliente' && (
+              <div>
+                <label className={lbl}>Empresa (cliente)</label>
+                <input value={novoContato.empresa} onChange={(e) => setNovoContato({ ...novoContato, empresa: e.target.value })} className={inp} placeholder="Ex.: Continental" />
+              </div>
+            )}
+            <div>
+              <label className={lbl}>Nome do solicitante</label>
+              <input value={novoContato.nome} onChange={(e) => setNovoContato({ ...novoContato, nome: e.target.value })} className={inp} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className={lbl}>E-mail</label>
+                <input value={novoContato.email} onChange={(e) => setNovoContato({ ...novoContato, email: e.target.value })} className={inp} />
+              </div>
+              <div>
+                <label className={lbl}>Celular</label>
+                <input value={novoContato.celular} onChange={(e) => setNovoContato({ ...novoContato, celular: e.target.value })} className={inp} />
+              </div>
+            </div>
+            <div>
+              <label className={lbl}>Setor / área</label>
+              <input value={novoContato.setor} onChange={(e) => setNovoContato({ ...novoContato, setor: e.target.value })} className={inp} placeholder="Ex.: Administração - CS" />
+            </div>
+            <p className="text-[10px] text-slate-500">Fica salvo em Contatos, na categoria Cliente.</p>
+            <div className="flex justify-end">
+              <button
+                onClick={salvarContato}
+                disabled={busy === 'contato' || !novoContato.empresa.trim() || !novoContato.nome.trim()}
+                className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
+              >
+                {busy === 'contato' && <Loader2 size={14} className="animate-spin" />} Cadastrar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Assinatura da construtora */}
+      {assinando && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
+          <div className="w-full max-w-lg space-y-3 rounded-3xl border border-slate-800 bg-[#1a1a1a] p-6">
+            <h3 className="text-lg font-black">Assinatura da construtora</h3>
+            <div>
+              <label className={lbl}>Nome de quem assina</label>
+              <input value={assinaturaNome} onChange={(e) => setAssinaturaNome(e.target.value)} className={inp} />
+            </div>
+            <SignaturePad onChange={setAssinaturaImg} />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setAssinando(false)} className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                Cancelar
+              </button>
+              <button
+                onClick={confirmarAssinaturaEmpresa}
+                disabled={!assinaturaImg || !assinaturaNome.trim()}
+                className="rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
+              >
+                Confirmar assinatura
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          className={`fixed bottom-24 left-1/2 z-50 flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-2xl p-4 text-white shadow-2xl ${
+            toast.type === 'ok' ? 'bg-emerald-600' : 'bg-rose-500'
+          }`}
+        >
+          {toast.type === 'ok' ? <CheckCircle2 size={18} /> : <AlertCircle size={18} />}
+          <p className="text-xs font-bold">{toast.text}</p>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -125,7 +125,7 @@ export default function ProjectCard({ project, index, onEdit, onDelete }: Projec
                     : 'bg-[#0a0a0a] border-slate-800/50 text-slate-400 hover:text-[#d4ff3f] hover:border-[#d4ff3f]/30'
                 }`}
               >
-                Relatório Diário (RDO)
+                RDO antigo da obra (consulta)
               </Link>
               {project.modalidade_contratacao === 'por_relatorio' && (
                 <Link
