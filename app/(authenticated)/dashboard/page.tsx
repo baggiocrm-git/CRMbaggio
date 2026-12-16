@@ -9,7 +9,9 @@ import {
   CalendarCheck,
   ClipboardCheck,
   Landmark,
+  Settings,
   Target,
+  UserCog,
   Layers,
   LayoutDashboard,
   Lock,
@@ -97,6 +99,19 @@ const ENGINEERING_BRANCHES = [
   },
 ] as const;
 
+const CONFIG_BRANCHES = [
+  {
+    title: 'Usuários e Permissões',
+    href: '/users',
+    icon: UserCog,
+  },
+  {
+    title: 'Configurações',
+    href: '/settings',
+    icon: Settings,
+  },
+] as const;
+
 type BranchItem = { title: string; href: string; icon: typeof Layers };
 
 /** Submenus (ramificações) que abrem ao passar o mouse no módulo do painel. */
@@ -112,6 +127,12 @@ const MODULE_BRANCHES: Record<string, { title: string; subtitle: string; adminOn
     subtitle: 'Orçamentos, RDO diário e composições.',
     adminOnly: false,
     items: ENGINEERING_BRANCHES,
+  },
+  config: {
+    title: 'Ramificação Configurações',
+    subtitle: 'Usuários, níveis de acesso e parâmetros do sistema.',
+    adminOnly: true,
+    items: CONFIG_BRANCHES,
   },
 };
 
