@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
+import { NumInputBR } from '@/components/rdo/BrInputs';
 import { supabase } from '@/lib/supabase';
-import { CLIMA_ICONES, OpcaoClima, RdoConfig, carregarConfig, carregarOpcoesClima } from '@/lib/rdo';
+import { CLIMA_ICONES, OpcaoClima, RdoConfig, carregarConfig, carregarOpcoesClima, maiusc } from '@/lib/rdo';
 
 const inp = 'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none';
 
@@ -70,16 +72,33 @@ export default function RdoCadastros({ onClose }: { onClose: () => void }) {
           <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-800 p-4 sm:grid-cols-3">
             <div>
               <label className="mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500">Taxa adm. (%)</label>
-              <input type="number" step="0.01" value={config.taxa_adm_percent} onChange={(e) => setConfig({ ...config, taxa_adm_percent: Number(e.target.value) })} className={inp} />
+              <NumInputBR value={config.taxa_adm_percent} onChange={(v) => setConfig({ ...config, taxa_adm_percent: v })} className={inp} />
             </div>
             <div>
               <label className="mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500">Responsável que assina</label>
-              <input value={config.responsavel_nome} onChange={(e) => setConfig({ ...config, responsavel_nome: e.target.value })} className={inp} placeholder="Ex.: Carlos Eduardo" />
+              <input value={config.responsavel_nome} onChange={(e) => setConfig({ ...config, responsavel_nome: maiusc(e.target.value) })} className={inp} placeholder="Ex.: Carlos Eduardo" />
             </div>
             <div>
               <label className="mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500">Cargo</label>
-              <input value={config.responsavel_cargo} onChange={(e) => setConfig({ ...config, responsavel_cargo: e.target.value })} className={inp} placeholder="Ex.: Engenheiro responsável" />
+              <input value={config.responsavel_cargo} onChange={(e) => setConfig({ ...config, responsavel_cargo: maiusc(e.target.value) })} className={inp} placeholder="Ex.: Engenheiro responsável" />
             </div>
+            {(
+              [
+                ['jornada_normal_horas', 'Jornada normal (h/dia útil)'],
+                ['adicional_hora_extra', 'Hora extra dia útil (%)'],
+                ['adicional_fim_semana', 'Sáb., dom. e feriado (%)'],
+                ['adicional_noturno', 'Adicional noturno (%)'],
+                ['adicional_periculosidade', 'Periculosidade no mês (%)'],
+              ] as const
+            ).map(([k, l]) => (
+              <div key={k}>
+                <label className="mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500">{l}</label>
+                <NumInputBR value={config[k]} onChange={(v) => setConfig({ ...config, [k]: v })} className={inp} />
+              </div>
+            ))}
+            <Link href="/rdo/valores" className="flex items-end text-[10px] font-black uppercase tracking-widest text-[#d4ff3f] hover:underline">
+              Tabela de valores por cliente →
+            </Link>
             <div className="flex items-center justify-between sm:col-span-3">
               <p className="text-[10px] text-slate-500">{msg}</p>
               <button onClick={salvarConfig} disabled={busy} className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-4 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a]">

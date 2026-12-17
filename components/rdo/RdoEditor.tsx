@@ -28,8 +28,16 @@ import {
   ContatoCliente,
   FUNCOES_PADRAO,
   acharInsumoFuncao,
+  acharValorHH,
+  carregarValoresHH,
+  dividirHoras,
+  isFimDeSemana,
+  maiusc,
   mascaraTelefone,
+  minutosPorPeriodo,
   semAcento,
+  valorHoraCliente,
+  ValorHH,
   InsumoRdo,
   OpcaoClima,
   Rdo,
@@ -60,11 +68,12 @@ import {
 import SignaturePad from '@/components/rdo/SignaturePad';
 import ClientAccess from '@/components/rdo/ClientAccess';
 import SearchSelect from '@/components/rdo/SearchSelect';
-import { DateInputBR, TimeInput24 } from '@/components/rdo/BrInputs';
+import { DateInputBR, NumInputBR, TimeInput24 } from '@/components/rdo/BrInputs';
 import EnviarEmailModal, { EmailDraft } from '@/components/rdo/EnviarEmailModal';
 
+// sem as setinhas de aumentar/diminuir nos campos numéricos
 const inp =
-  'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:ring-1 focus:ring-[#d4ff3f]/40 disabled:opacity-60';
+  'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:ring-1 focus:ring-[#d4ff3f]/40 disabled:opacity-60 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none';
 const lbl = 'mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500';
 const card = 'rounded-3xl border border-slate-800/50 bg-[#1a1a1a] p-5';
 const secTitle = 'mb-3 text-[10px] font-black uppercase tracking-widest text-[#d4ff3f]';
@@ -95,6 +104,7 @@ const vazio = (taxa: number): Form => ({
   local: '',
   data: hoje(),
   feriado: false,
+  periculosidade: false,
   hora_entrada: '07:30',
   hora_saida: '17:30',
   intervalo_inicio: '',
@@ -126,7 +136,17 @@ const vazio = (taxa: number): Form => ({
 export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   const router = useRouter();
   const [form, setForm] = useState<Form | null>(null);
-  const [config, setConfig] = useState<RdoConfig>({ taxa_adm_percent: 56, responsavel_nome: '', responsavel_cargo: '' });
+  const [config, setConfig] = useState<RdoConfig>({
+    taxa_adm_percent: 56,
+    responsavel_nome: '',
+    responsavel_cargo: '',
+    jornada_normal_horas: 8,
+    adicional_hora_extra: 50,
+    adicional_fim_semana: 100,
+    adicional_noturno: 20,
+    adicional_periculosidade: 30,
+  });
+  const [valoresHH, setValoresHH] = useState<ValorHH[]>([]);
   const [clima, setClima] = useState<OpcaoClima[]>([]);
   const [contatos, setContatos] = useState<ContatoCliente[]>([]);
   const [maoDeObra, setMaoDeObra] = useState<InsumoRdo[]>([]);
@@ -147,7 +167,8 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   const [assinando, setAssinando] = useState(false);
   const [assinaturaImg, setAssinaturaImg] = useState<string | null>(null);
   const [assinaturaNome, setAssinaturaNome] = useState('');
-  const [busca, setBusca] = useState<{ index: number; termo: string; results: InsumoRdo[] } | null>(null);
+  type ResultadoBusca = { id: string; descricao: string; unidade: string; valor: number; origem: 'locacao' | 'valores' | 'tcpo' };
+  const [busca, setBusca] = useState<{ index: number; termo: string; results: ResultadoBusca[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null);
@@ -173,13 +194,15 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     const load = async () => {
       setLoading(true);
       try {
-        const [cfg, opcoes, mo] = await Promise.all([
+        const [cfg, opcoes, mo, , hh] = await Promise.all([
           carregarConfig(),
           carregarOpcoesClima(),
           supabase.from('tcpo_insumos').select('*').eq('tipo', 'mo').order('descricao').limit(2000),
           carregarContatos(),
+          carregarValoresHH(),
         ]);
         setConfig(cfg);
+        setValoresHH(hh);
         setClima(opcoes);
         setMaoDeObra((mo.data as InsumoRdo[]) || []);
 
@@ -250,6 +273,9 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
 
   const minutos = form ? minutosTrabalhados(form) : 0;
   const horasDia = Math.round((minutos / 60) * 100) / 100;
+  const periodos = form ? minutosPorPeriodo(form) : { diurno: 0, noturno: 0 };
+  const fimDeSemana = form ? isFimDeSemana(form.data, form.feriado) : false;
+  const clienteTemTabela = Boolean(form?.cliente_nome) && valoresHH.some((v) => v.cliente_chave === semAcento(form?.cliente_nome || '').toUpperCase());
   const totais = form ? rdoTotais(form) : { maoObra: 0, materiais: 0, geral: 0 };
   const tempos = clima.filter((c) => c.tipo === 'tempo' && c.ativo);
   const condicoes = clima.filter((c) => c.tipo === 'condicao' && c.ativo);
@@ -260,28 +286,68 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     setDirty(true);
   };
 
-  /** Recalcula o valor do homem-hora quando muda a data ou o feriado. */
-  const reprecificar = (equipe: RdoEquipeItem[], data: string, feriado: boolean) =>
+  /**
+   * Valor da hora da função: 1º tabela de valores do cliente (+100% em sábado, domingo e feriado);
+   * se o cliente não tiver valor para a função, usa o cadastro de insumos de mão de obra.
+   */
+  const valorDaFuncao = (funcao: string, insumoId: string | null, cliente: string, data: string, feriado: boolean) => {
+    const tab = acharValorHH(valoresHH, cliente, funcao);
+    if (tab) return { valor: valorHoraCliente(tab.valor_hora, data, feriado, config), origem: 'cliente' as const, insumo_id: insumoId };
+    const ins = (insumoId && maoDeObra.find((m) => m.id === insumoId)) || acharInsumoFuncao(funcao, maoDeObra);
+    if (ins) return { valor: precoPorDia(ins, data, feriado), origem: 'insumo' as const, insumo_id: ins.id };
+    return null;
+  };
+
+  const fatores = (data: string, feriado: boolean) => ({
+    // hora extra só em dia útil; no fim de semana tudo já vale +100%
+    fator_extra: isFimDeSemana(data, feriado) ? 1 : 1 + config.adicional_hora_extra / 100,
+    fator_noturno: 1 + config.adicional_noturno / 100,
+  });
+
+  /** Recalcula valores (e a divisão normal/extra) quando muda cliente, data ou feriado. */
+  const reprecificar = (equipe: RdoEquipeItem[], cliente: string, data: string, feriado: boolean) =>
     equipe.map((e) => {
-      const ins = maoDeObra.find((m) => m.id === e.insumo_id);
-      return ins ? { ...e, valor_unit: precoPorDia(ins, data, feriado) } : e;
+      const fim = isFimDeSemana(data, feriado);
+      const diurno = (Number(e.horas) || 0) + (Number(e.horas_extra) || 0);
+      const horas = fim ? diurno : Math.min(diurno, config.jornada_normal_horas);
+      const base = { ...e, ...fatores(data, feriado), horas, horas_extra: Math.round((diurno - horas) * 100) / 100 };
+      if (e.origem_valor === 'manual') return base;
+      const v = valorDaFuncao(e.funcao, e.insumo_id, cliente, data, feriado);
+      return v ? { ...base, valor_unit: v.valor, origem_valor: v.origem, insumo_id: v.insumo_id } : base;
     });
+
+  /** Horas do dia (jornada) divididas em normais, extras e noturnas. */
+  const horasDoDia = (data: string, feriado: boolean) =>
+    dividirHoras(periodos.diurno, periodos.noturno, data, feriado, config.jornada_normal_horas);
+
+  const aplicarJornadaNaEquipe = () => {
+    if (!form) return;
+    const h = horasDoDia(form.data, form.feriado);
+    set({ equipe: form.equipe.map((e) => ({ ...e, ...h, ...fatores(form.data, form.feriado) })) });
+  };
 
   const setData = async (data: string) => {
     if (!form) return;
-    const patch: Partial<Form> = { data, equipe: reprecificar(form.equipe, data, form.feriado) };
+    const patch: Partial<Form> = { data, equipe: reprecificar(form.equipe, form.cliente_nome, data, form.feriado) };
     if (!rdoId && form.numero.slice(-2) !== data.slice(2, 4)) patch.numero = await proximoNumero(data);
     set(patch);
   };
 
-  const setFeriado = (feriado: boolean) => form && set({ feriado, equipe: reprecificar(form.equipe, form.data, feriado) });
+  const setFeriado = (feriado: boolean) =>
+    form && set({ feriado, equipe: reprecificar(form.equipe, form.cliente_nome, form.data, feriado) });
 
   const setCliente = (nome: string) => {
     if (nome === '__novo__') {
       setNovoContato({ modo: 'cliente', empresa: '', nome: '', email: '', celular: '' });
       return;
     }
-    set({ cliente_nome: nome, solicitante_id: null, solicitante_nome: '', setor: '' });
+    set({
+      cliente_nome: nome,
+      solicitante_id: null,
+      solicitante_nome: '',
+      setor: '',
+      equipe: form ? reprecificar(form.equipe, nome, form.data, form.feriado) : [],
+    });
   };
 
   const setSolicitante = (id: string) => {
@@ -352,18 +418,20 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   /** Função padrão (botão) ou "Outra função" (escolhe na lista de insumos de mão de obra). */
   const addFuncao = (funcaoPadrao?: string) => {
     if (!form) return;
-    const ins = funcaoPadrao ? acharInsumoFuncao(funcaoPadrao, maoDeObra) : undefined;
+    const v = funcaoPadrao ? valorDaFuncao(funcaoPadrao, null, form.cliente_nome, form.data, form.feriado) : null;
     set({
       equipe: [
         ...form.equipe,
         {
-          insumo_id: ins?.id || null,
+          insumo_id: v?.insumo_id || null,
           funcao: funcaoPadrao || '',
           quantidade: 1,
-          horas: horasDia,
-          valor_unit: ins ? precoPorDia(ins, form.data, form.feriado) : 0,
-          // sem insumo encontrado, libera a lista para escolher
-          outra: !funcaoPadrao || !ins,
+          ...horasDoDia(form.data, form.feriado),
+          ...fatores(form.data, form.feriado),
+          valor_unit: v?.valor || 0,
+          origem_valor: v?.origem || 'manual',
+          // sem valor encontrado, libera a lista para escolher
+          outra: !funcaoPadrao || !v,
         },
       ],
     });
@@ -375,9 +443,15 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     const ins = maoDeObra.find((m) => m.id === insumoId);
     if (!ins) return;
     const atual = form.equipe[i];
-    // Linha de função padrão sem insumo achado mantém o nome padrão (coluna certa no PDF)
-    const nome = atual && FUNCOES_PADRAO.includes(atual.funcao) ? atual.funcao : ins.descricao;
-    updEquipe(i, { insumo_id: ins.id, funcao: nome, valor_unit: precoPorDia(ins, form.data, form.feriado) });
+    // Linha de função padrão mantém o nome padrão (coluna certa no PDF e na tabela do cliente)
+    const nome = atual && FUNCOES_PADRAO.includes(atual.funcao) ? atual.funcao : maiusc(ins.descricao);
+    const v = valorDaFuncao(nome, ins.id, form.cliente_nome, form.data, form.feriado);
+    updEquipe(i, {
+      insumo_id: ins.id,
+      funcao: nome,
+      valor_unit: v?.valor ?? precoPorDia(ins, form.data, form.feriado),
+      origem_valor: v?.origem ?? 'insumo',
+    });
   };
 
   // Materiais / equipamentos
@@ -386,23 +460,37 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     set({
       materiais: [
         ...form.materiais,
-        { insumo_id: null, tipo, descricao: '', quantidade: 1, unidade: tipo === 'eq' ? 'dia' : 'un', valor_unit: 0, nota_fiscal: null },
+        { insumo_id: null, tipo, descricao: '', quantidade: 1, unidade: tipo === 'eq' ? 'DIA' : 'UN', valor_unit: 0, nota_fiscal: null, origem: null },
       ],
     });
   const updMaterial = (i: number, patch: Partial<RdoMaterialItem>) =>
     form && set({ materiais: form.materiais.map((m, idx) => (idx === i ? { ...m, ...patch } : m)) });
 
+  // Busca de equipamento/material: 1º tabela de valores (locação por dia ou insumos), depois cadastro TCPO
   useEffect(() => {
     if (!busca || busca.termo.trim().length < 2 || !form) return;
     const tipo = form.materiais[busca.index]?.tipo || 'eq';
+    const termo = busca.termo.replace(/[,()%]/g, ' ').trim();
     const t = setTimeout(async () => {
-      const { data } = await supabase
-        .from('tcpo_insumos')
-        .select('*')
-        .eq('tipo', tipo)
-        .or(`descricao.ilike.%${busca.termo.replace(/[,()]/g, ' ')}%,id.ilike.%${busca.termo.replace(/[,()]/g, ' ')}%`)
-        .limit(8);
-      setBusca((b) => (b && b.termo === busca.termo ? { ...b, results: (data as InsumoRdo[]) || [] } : b));
+      const [tabela, tcpo] = await Promise.all([
+        tipo === 'eq'
+          ? supabase.from('rdo_valores_locacao').select('id, nome, valor_dia').eq('ativo', true).ilike('nome', `%${termo}%`).limit(8)
+          : supabase.from('rdo_valores_insumos').select('id, nome, unidade, valor').eq('ativo', true).ilike('nome', `%${termo}%`).limit(8),
+        supabase.from('tcpo_insumos').select('*').eq('tipo', tipo).or(`descricao.ilike.%${termo}%,id.ilike.%${termo}%`).limit(6),
+      ]);
+      const daTabela: ResultadoBusca[] = ((tabela.data as Record<string, unknown>[]) || []).map((r) =>
+        tipo === 'eq'
+          ? { id: String(r.id), descricao: String(r.nome), unidade: 'DIA', valor: Number(r.valor_dia) || 0, origem: 'locacao' as const }
+          : { id: String(r.id), descricao: String(r.nome), unidade: String(r.unidade || 'UN'), valor: Number(r.valor) || 0, origem: 'valores' as const }
+      );
+      const doTcpo: ResultadoBusca[] = ((tcpo.data as InsumoRdo[]) || []).map((r) => ({
+        id: r.id,
+        descricao: r.descricao,
+        unidade: r.unidade,
+        valor: Number(r.preco_unitario) || 0,
+        origem: 'tcpo' as const,
+      }));
+      setBusca((b) => (b && b.termo === busca.termo ? { ...b, results: [...daTabela, ...doTcpo] } : b));
     }, 250);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -479,6 +567,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         comentarios: form.comentarios?.trim() || null,
         materiais: form.materiais,
         taxa_adm_percent: form.taxa_adm_percent,
+        periculosidade: Boolean(form.periculosidade),
         fotos: form.fotos,
         assinatura_empresa_nome: form.assinatura_empresa_nome,
         assinatura_empresa_img: form.assinatura_empresa_img,
@@ -697,7 +786,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
           </div>
           <div>
             <label className={lbl}>Relatório nº</label>
-            <input disabled={!editable} value={form.numero} onChange={(e) => set({ numero: e.target.value })} className={`${inp} font-black`} placeholder="R-0001-26" />
+            <input disabled={!editable} value={form.numero} onChange={(e) => set({ numero: maiusc(e.target.value) })} className={`${inp} font-black`} placeholder="R-0001-26" />
           </div>
           <div>
             <label className={lbl}>Data do relatório</label>
@@ -757,15 +846,26 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
           </div>
           <div>
             <label className={lbl}>Setor do solicitante</label>
-            <input disabled={!editable} value={form.setor || ''} onChange={(e) => set({ setor: e.target.value })} className={inp} />
+            <input disabled={!editable} value={form.setor || ''} onChange={(e) => set({ setor: maiusc(e.target.value) })} className={inp} />
           </div>
           <div className="md:col-span-4">
-            <label className={lbl}>Local do serviço</label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className={lbl}>Local do serviço</label>
+              <label
+                className={`mb-1 flex cursor-pointer items-center gap-1.5 rounded-lg px-2 py-0.5 text-[9px] font-black uppercase tracking-widest ${
+                  form.periculosidade ? 'bg-amber-500/15 text-amber-300' : 'text-slate-500'
+                }`}
+                title={`Se houver ao menos 1 RDO no mês com periculosidade, o fechamento mensal soma +${config.adicional_periculosidade}% sobre a mão de obra do mês`}
+              >
+                <input type="checkbox" disabled={!editable} checked={Boolean(form.periculosidade)} onChange={(e) => set({ periculosidade: e.target.checked })} />
+                Área com periculosidade (+{config.adicional_periculosidade}% no fechamento)
+              </label>
+            </div>
             <input
               disabled={!editable}
               list="rdo-locais"
               value={form.local || ''}
-              onChange={(e) => set({ local: e.target.value })}
+              onChange={(e) => set({ local: maiusc(e.target.value) })}
               className={inp}
               placeholder="Ex.: Área da Logística CS - Armazém Central"
             />
@@ -844,12 +944,13 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <p className={`${secTitle} mb-0`}>Mão de obra e 3 - Valores homem-hora</p>
             <span className="text-[9px] font-bold uppercase text-slate-500">
-              Valores do cadastro de insumos · {tipoDiaLabel(form.data, form.feriado)}
+              {clienteTemTabela ? 'Valores da tabela do cliente' : form.cliente_nome ? 'Cliente sem tabela: valores do cadastro de insumos' : 'Escolha o cliente para puxar os valores'} ·{' '}
+              {fimDeSemana ? `sábado/domingo/feriado (+${config.adicional_fim_semana}%)` : tipoDiaLabel(form.data, form.feriado)}
             </span>
           </div>
-          {maoDeObra.length === 0 && (
-            <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs font-bold text-amber-300">
-              Nenhum insumo de mão de obra (tipo MO) cadastrado. Cadastre Encarregado, Oficial, Ajudante etc. em Insumos com o valor da hora.
+          {form.cliente_nome && !clienteTemTabela && (
+            <p className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-[11px] font-bold text-amber-300">
+              {form.cliente_nome} não tem valores na Tabela de Valores (RDO › Tabela de valores). Os valores vêm do cadastro de insumos de mão de obra.
             </p>
           )}
           <div className="overflow-x-auto">
@@ -857,11 +958,14 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
               <thead>
                 <tr className="text-[9px] font-black uppercase tracking-widest text-slate-500">
                   <th className="py-1 pr-2">Função</th>
-                  <th className="w-20 px-1 py-1 text-center">Quant.</th>
-                  <th className="w-12 px-1 py-1 text-center">Unid.</th>
-                  <th className="w-24 px-1 py-1 text-center">Horas trab.</th>
-                  <th className="w-24 px-1 py-1 text-right">Total horas</th>
-                  <th className="w-28 px-1 py-1 text-right">Valor unit.</th>
+                  <th className="w-16 px-1 py-1 text-center">Quant.</th>
+                  <th className="w-20 px-1 py-1 text-center">Horas normais</th>
+                  <th className="w-20 px-1 py-1 text-center" title={`Horas além da jornada normal (${config.jornada_normal_horas} h) em dia útil`}>
+                    Extra +{config.adicional_hora_extra}%
+                  </th>
+                  <th className="w-20 px-1 py-1 text-center">Noturno +{config.adicional_noturno}%</th>
+                  <th className="w-20 px-1 py-1 text-right">Total horas</th>
+                  <th className="w-24 px-1 py-1 text-right">Valor hora</th>
                   <th className="w-28 px-1 py-1 text-right">Valor total</th>
                   <th className="w-8" />
                 </tr>
@@ -880,18 +984,42 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                           ))}
                         </select>
                       ) : (
-                        <span className="block px-1 py-1.5 text-xs font-bold text-white">{e.funcao}</span>
+                        <span className="block px-1 py-1.5 text-xs font-bold uppercase text-white">{e.funcao}</span>
                       )}
                     </td>
                     <td className="px-1 py-1">
-                      <input disabled={!editable} type="number" min={0} step={1} value={e.quantidade} onChange={(ev) => updEquipe(i, { quantidade: num(ev.target.value) })} className={`${inp} text-center`} />
+                      <NumInputBR disabled={!editable} casas={0} value={e.quantidade} onChange={(v) => updEquipe(i, { quantidade: v })} className={`${inp} text-center`} />
                     </td>
-                    <td className="px-1 py-1 text-center text-slate-400">h</td>
                     <td className="px-1 py-1">
-                      <input disabled={!editable} type="number" min={0} step={0.25} value={e.horas} onChange={(ev) => updEquipe(i, { horas: num(ev.target.value) })} className={`${inp} text-center`} />
+                      <NumInputBR disabled={!editable} value={e.horas} onChange={(v) => updEquipe(i, { horas: v })} className={`${inp} text-center`} />
+                    </td>
+                    <td className="px-1 py-1">
+                      <NumInputBR
+                        disabled={!editable || fimDeSemana}
+                        value={e.horas_extra || 0}
+                        onChange={(v) => updEquipe(i, { horas_extra: v, fator_extra: 1 + config.adicional_hora_extra / 100 })}
+                        className={`${inp} text-center`}
+                      />
+                    </td>
+                    <td className="px-1 py-1">
+                      <NumInputBR
+                        disabled={!editable}
+                        value={e.horas_noturnas || 0}
+                        onChange={(v) => updEquipe(i, { horas_noturnas: v, fator_noturno: 1 + config.adicional_noturno / 100 })}
+                        className={`${inp} text-center`}
+                      />
                     </td>
                     <td className="px-1 py-1 text-right font-bold">{equipeTotalHoras(e).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
-                    <td className="px-1 py-1 text-right text-slate-300">{formatCurrency(e.valor_unit)}</td>
+                    <td className="px-1 py-1 text-right">
+                      {e.origem_valor === 'manual' || !e.valor_unit ? (
+                        <NumInputBR disabled={!editable} value={e.valor_unit} onChange={(v) => updEquipe(i, { valor_unit: v, origem_valor: 'manual' })} className={`${inp} text-right`} />
+                      ) : (
+                        <span className="text-slate-300">{formatCurrency(e.valor_unit)}</span>
+                      )}
+                      <span className={`block text-[8px] font-black uppercase ${e.origem_valor === 'cliente' ? 'text-emerald-500' : e.origem_valor === 'insumo' ? 'text-amber-500' : 'text-slate-500'}`}>
+                        {e.origem_valor === 'cliente' ? 'tabela cliente' : e.origem_valor === 'insumo' ? 'cadastro insumos' : 'digitado'}
+                      </span>
+                    </td>
                     <td className="px-1 py-1 text-right font-black text-[#d4ff3f]">{formatCurrency(equipeValor(e))}</td>
                     <td className="px-1 py-1 text-right">
                       {editable && (
@@ -909,21 +1037,37 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             {editable ? (
               <div className="flex flex-wrap gap-2">
                 {FUNCOES_PADRAO.map((f) => {
+                  const tab = acharValorHH(valoresHH, form.cliente_nome, f);
                   const ins = acharInsumoFuncao(f, maoDeObra);
                   return (
                     <button
                       key={f}
                       onClick={() => addFuncao(f)}
-                      className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 hover:border-[#d4ff3f]/40 hover:text-[#d4ff3f]"
-                      title={ins ? `${ins.descricao} · ${formatCurrency(precoPorDia(ins, form.data, form.feriado))}/h` : 'Não achei esta função nos insumos de mão de obra: escolha o insumo na linha'}
+                      className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold uppercase text-slate-300 hover:border-[#d4ff3f]/40 hover:text-[#d4ff3f]"
+                      title={
+                        tab
+                          ? `Tabela ${form.cliente_nome}: ${formatCurrency(valorHoraCliente(tab.valor_hora, form.data, form.feriado, config))}/h`
+                          : ins
+                            ? `Cadastro de insumos: ${ins.descricao} · ${formatCurrency(precoPorDia(ins, form.data, form.feriado))}/h`
+                            : 'Sem valor na tabela do cliente nem nos insumos: escolha o insumo ou digite o valor na linha'
+                      }
                     >
                       + {f}
                     </button>
                   );
                 })}
-                <button onClick={() => addFuncao()} className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 hover:text-[#d4ff3f]">
+                <button onClick={() => addFuncao()} className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold uppercase text-slate-300 hover:text-[#d4ff3f]">
                   + Outra função
                 </button>
+                {form.equipe.length > 0 && (
+                  <button
+                    onClick={aplicarJornadaNaEquipe}
+                    className="rounded-lg border border-dashed border-slate-700 px-2.5 py-1 text-[10px] font-bold text-slate-400 hover:text-white"
+                    title="Copia as horas do horário de trabalho para todas as funções"
+                  >
+                    ↻ Aplicar horário a todas
+                  </button>
+                )}
               </div>
             ) : (
               <span />
@@ -933,7 +1077,9 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             </span>
           </div>
           <p className="mt-2 text-[9px] text-slate-600">
-            Horas trab. começa com a jornada do dia ({horasDia.toLocaleString('pt-BR')} h); ajuste por função quando alguém trabalhou menos.
+            As horas começam com o horário do dia ({horasDia.toLocaleString('pt-BR')} h): em dia útil, até {config.jornada_normal_horas} h são normais e o resto é
+            hora extra (+{config.adicional_hora_extra}%); sábado, domingo e feriado valem +{config.adicional_fim_semana}%; o período noturno vale +
+            {config.adicional_noturno}%. Ajuste por função quando alguém trabalhou menos.
           </p>
         </section>
 
@@ -947,7 +1093,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                 <input
                   disabled={!editable}
                   value={a}
-                  onChange={(e) => set({ atividades: form.atividades.map((x, idx) => (idx === i ? e.target.value : x)) })}
+                  onChange={(e) => set({ atividades: form.atividades.map((x, idx) => (idx === i ? maiusc(e.target.value) : x)) })}
                   className={inp}
                   placeholder="Ex.: Troca de fechadura de porta"
                 />
@@ -969,7 +1115,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             disabled={!editable}
             rows={2}
             value={form.comentarios || ''}
-            onChange={(e) => set({ comentarios: e.target.value })}
+            onChange={(e) => set({ comentarios: maiusc(e.target.value) })}
             className={`${inp} resize-none`}
             placeholder="Observações e detalhes do dia"
           />
@@ -1009,7 +1155,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                         disabled={!editable}
                         value={m.descricao}
                         onChange={(e) => {
-                          updMaterial(i, { descricao: e.target.value, insumo_id: null });
+                          updMaterial(i, { descricao: maiusc(e.target.value), insumo_id: null, origem: null });
                           setBusca({ index: i, termo: e.target.value, results: [] });
                         }}
                         onBlur={() => setTimeout(() => setBusca((b) => (b?.index === i ? null : b)), 200)}
@@ -1020,7 +1166,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                         <input
                           disabled={!editable}
                           value={m.nota_fiscal || ''}
-                          onChange={(e) => updMaterial(i, { nota_fiscal: e.target.value })}
+                          onChange={(e) => updMaterial(i, { nota_fiscal: maiusc(e.target.value) })}
                           className={`${inp} mt-1`}
                           placeholder="Nº da nota fiscal (para conferência)"
                         />
@@ -1029,17 +1175,30 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                         <div className="absolute left-0 right-2 top-full z-30 overflow-hidden rounded-xl border border-slate-700 bg-[#1a1a1a] shadow-2xl">
                           {busca.results.map((r) => (
                             <button
-                              key={r.id}
+                              key={`${r.origem}-${r.id}`}
                               onMouseDown={(ev) => ev.preventDefault()}
                               onClick={() => {
-                                updMaterial(i, { insumo_id: r.id, descricao: r.descricao, unidade: r.unidade || m.unidade, valor_unit: Number(r.preco_unitario) || 0 });
+                                updMaterial(i, {
+                                  insumo_id: r.id,
+                                  descricao: maiusc(r.descricao),
+                                  unidade: maiusc(r.unidade || m.unidade),
+                                  valor_unit: r.valor,
+                                  origem: r.origem,
+                                });
                                 setBusca(null);
                               }}
-                              className="flex w-full justify-between gap-2 border-b border-slate-800 px-3 py-2 text-left text-xs last:border-none hover:bg-[#2a2a2a]"
+                              className="flex w-full items-center justify-between gap-2 border-b border-slate-800 px-3 py-2 text-left text-xs last:border-none hover:bg-[#2a2a2a]"
                             >
                               <span className="font-bold">{r.descricao}</span>
-                              <span className="shrink-0 text-slate-400">
-                                {formatCurrency(Number(r.preco_unitario) || 0)}/{r.unidade}
+                              <span className="flex shrink-0 items-center gap-2 text-slate-400">
+                                {formatCurrency(r.valor)}/{r.unidade.toLowerCase()}
+                                <span
+                                  className={`rounded px-1.5 py-0.5 text-[8px] font-black uppercase ${
+                                    r.origem === 'tcpo' ? 'bg-slate-800 text-slate-400' : 'bg-emerald-500/15 text-emerald-400'
+                                  }`}
+                                >
+                                  {r.origem === 'locacao' ? 'locação' : r.origem === 'valores' ? 'tabela' : 'TCPO'}
+                                </span>
                               </span>
                             </button>
                           ))}
@@ -1047,13 +1206,13 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                       )}
                     </td>
                     <td className="px-1 py-1">
-                      <input disabled={!editable} type="number" min={0} step={0.01} value={m.quantidade} onChange={(e) => updMaterial(i, { quantidade: num(e.target.value) })} className={`${inp} text-center`} />
+                      <NumInputBR disabled={!editable} value={m.quantidade} onChange={(v) => updMaterial(i, { quantidade: v })} className={`${inp} text-center`} />
                     </td>
                     <td className="px-1 py-1">
-                      <input disabled={!editable} value={m.unidade} onChange={(e) => updMaterial(i, { unidade: e.target.value })} className={`${inp} text-center`} />
+                      <input disabled={!editable} value={m.unidade} onChange={(e) => updMaterial(i, { unidade: maiusc(e.target.value) })} className={`${inp} text-center`} />
                     </td>
                     <td className="px-1 py-1">
-                      <input disabled={!editable} type="number" min={0} step={0.01} value={m.valor_unit} onChange={(e) => updMaterial(i, { valor_unit: num(e.target.value) })} className={`${inp} text-right`} />
+                      <NumInputBR disabled={!editable} value={m.valor_unit} onChange={(v) => updMaterial(i, { valor_unit: v })} className={`${inp} text-right`} />
                     </td>
                     <td className="px-1 py-1.5 text-right">{formatCurrency(materialParcial(m))}</td>
                     <td className="px-1 py-1.5 text-right text-slate-400">{formatCurrency(materialTaxa(m, form.taxa_adm_percent))}</td>
@@ -1234,14 +1393,14 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             {(novoContato.modo === 'cliente' || novoContato.modo === 'editar_cliente') && (
               <div>
                 <label className={lbl}>Empresa (cliente)</label>
-                <input value={novoContato.empresa} onChange={(e) => setNovoContato({ ...novoContato, empresa: e.target.value })} className={inp} placeholder="Ex.: Continental" />
+                <input value={novoContato.empresa} onChange={(e) => setNovoContato({ ...novoContato, empresa: maiusc(e.target.value) })} className={inp} placeholder="Ex.: Continental" />
               </div>
             )}
             {novoContato.modo !== 'editar_cliente' && (
               <>
                 <div>
                   <label className={lbl}>Nome do solicitante</label>
-                  <input value={novoContato.nome} onChange={(e) => setNovoContato({ ...novoContato, nome: e.target.value })} className={inp} />
+                  <input value={novoContato.nome} onChange={(e) => setNovoContato({ ...novoContato, nome: maiusc(e.target.value) })} className={inp} />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div>

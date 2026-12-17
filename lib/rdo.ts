@@ -12,6 +12,14 @@ export interface RdoEquipeItem {
   funcao: string;
   /** true quando veio de "+ Outra função": só essa linha permite trocar a função na lista */
   outra?: boolean;
+  /** horas além da jornada normal em dia útil (cobradas com fator_extra, ex.: 1,5) */
+  horas_extra?: number;
+  /** horas no período noturno (cobradas com fator_noturno, ex.: 1,2) */
+  horas_noturnas?: number;
+  fator_extra?: number;
+  fator_noturno?: number;
+  /** de onde veio o valor da hora: tabela do cliente ou cadastro de insumos */
+  origem_valor?: 'cliente' | 'insumo' | 'manual';
   quantidade: number;
   horas: number;
   valor_unit: number;
@@ -25,6 +33,8 @@ export interface RdoMaterialItem {
   unidade: string;
   valor_unit: number;
   nota_fiscal?: string | null;
+  /** origem do preço: locação (tabela de valores), insumo da tabela de valores ou cadastro TCPO */
+  origem?: 'locacao' | 'valores' | 'tcpo' | null;
 }
 
 export interface Rdo {
@@ -52,6 +62,7 @@ export interface Rdo {
   comentarios: string | null;
   materiais: RdoMaterialItem[];
   taxa_adm_percent: number;
+  periculosidade?: boolean;
   fotos: string[];
   total_mao_obra: number;
   total_materiais: number;
@@ -81,6 +92,8 @@ export interface RdoFechamento {
   status: FechamentoStatus;
   total_mao_obra: number;
   total_materiais: number;
+  total_periculosidade?: number;
+  adicional_periculosidade?: number;
   total_geral: number;
   prazo_pagamento_dias: number;
   observacoes: string | null;
@@ -106,6 +119,38 @@ export interface RdoConfig {
   taxa_adm_percent: number;
   responsavel_nome: string;
   responsavel_cargo: string;
+  /** horas normais por dia útil; o que passar disso é hora extra */
+  jornada_normal_horas: number;
+  adicional_hora_extra: number;
+  adicional_fim_semana: number;
+  adicional_noturno: number;
+  adicional_periculosidade: number;
+}
+
+export interface ValorHH {
+  id: string;
+  cliente_nome: string;
+  cliente_chave: string;
+  funcao: string;
+  valor_hora: number;
+}
+
+export interface ValorLocacao {
+  id: string;
+  nome: string;
+  categoria: 'ferramenta' | 'andaime' | 'equipamento';
+  valor_dia: number;
+  valor_quinzena: number | null;
+  valor_mes: number | null;
+  ativo: boolean;
+}
+
+export interface ValorInsumo {
+  id: string;
+  nome: string;
+  unidade: string;
+  valor: number;
+  ativo: boolean;
 }
 
 export interface ContatoCliente {
@@ -166,7 +211,18 @@ export const DIAS_SEMANA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-
 export const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
 /** Funções mais usadas, na ordem do modelo. */
-export const FUNCOES_PADRAO = ['Encarregado', 'Oficial', 'Ajudante', 'Serralheiro', 'Técnico Seg.', 'Telhadista'];
+export const FUNCOES_PADRAO = ['Encarregado', 'Oficial', 'Ajudante', 'Serralheiro', 'Telhadista', 'Técnico Seg.', 'Alpinista N1', 'Alpinista N2'];
+
+/** Funções da tabela de valores HH (colunas da planilha VALORES). */
+export const FUNCOES_TABELA_HH = ['Encarregado', 'Oficial', 'Ajudante', 'Serralheiro / Telhadista', 'Téc. Segurança', 'Alpinista N1', 'Alpinista N2'];
+
+/** Função do RDO → coluna da tabela de valores HH. */
+export function funcaoTabelaHH(funcao: string) {
+  const f = funcaoPadraoDe(funcao) || funcao;
+  if (f === 'Serralheiro' || f === 'Telhadista') return 'Serralheiro / Telhadista';
+  if (f === 'Técnico Seg.') return 'Téc. Segurança';
+  return f;
+}
 
 /** Palavras usadas para achar cada função no cadastro de insumos de mão de obra. */
 const FUNCAO_PALAVRAS: Record<string, string[]> = {
@@ -176,7 +232,21 @@ const FUNCAO_PALAVRAS: Record<string, string[]> = {
   'Serralheiro': ['serralheiro'],
   'Técnico Seg.': ['tecnico de seguranca', 'tecnico seguranca', 'tecnico seg', 'tec. seg', 'tec seg', 'seguranca do trabalho', 'tst'],
   'Telhadista': ['telhadista'],
+  'Alpinista N1': ['alpinista n1', 'alpinista nivel 1', 'alpinista 1'],
+  'Alpinista N2': ['alpinista n2', 'alpinista nivel 2', 'alpinista 2'],
 };
+
+/** Mesma regra da função rdo_chave do banco: maiúsculas, sem acento, espaços simples. */
+export const chaveNome = (v: string | null | undefined) =>
+  (v || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toUpperCase();
+
+/** Texto em maiúsculas (padrão do RDO). */
+export const maiusc = (v: string) => (v || '').toLocaleUpperCase('pt-BR');
 
 export const semAcento = (v: string) =>
   v
@@ -256,6 +326,15 @@ export function minutosTrabalhados(
   return Math.max(diurno - intervalo, 0) + noturno;
 }
 
+/** Minutos do diurno (já sem o intervalo) e do noturno, separados. */
+export function minutosPorPeriodo(
+  rdo: Pick<Rdo, 'hora_entrada' | 'hora_saida' | 'intervalo_inicio' | 'intervalo_fim'> & Partial<Pick<Rdo, 'noturno_inicio' | 'noturno_fim'>>
+) {
+  const total = minutosTrabalhados(rdo);
+  const noturno = duracao(rdo.noturno_inicio, rdo.noturno_fim);
+  return { diurno: Math.max(total - noturno, 0), noturno };
+}
+
 /** Máscara de telefone brasileiro: (42) 98433-0194 ou (42) 3333-4444. */
 export function mascaraTelefone(v: string) {
   const d = (v || '').replace(/\D/g, '').slice(0, 11);
@@ -275,8 +354,27 @@ export const formatMinutos = (min: number) =>
 
 export const round2 = (v: number) => Math.round((v + Number.EPSILON) * 100) / 100;
 
-export const equipeTotalHoras = (e: RdoEquipeItem) => (Number(e.quantidade) || 0) * (Number(e.horas) || 0);
-export const equipeValor = (e: RdoEquipeItem) => round2(equipeTotalHoras(e) * (Number(e.valor_unit) || 0));
+const n = (v: unknown) => Number(v) || 0;
+
+/** Total de horas da linha (normais + extras + noturnas) × quantidade de pessoas. */
+export const equipeTotalHoras = (e: RdoEquipeItem) => n(e.quantidade) * (n(e.horas) + n(e.horas_extra) + n(e.horas_noturnas));
+
+/** Partes cobradas de uma linha de mão de obra (mesma regra de rdo_total_mao_obra no banco). */
+export function equipePartes(e: RdoEquipeItem) {
+  const q = n(e.quantidade);
+  const v = n(e.valor_unit);
+  const fe = e.fator_extra ?? 1;
+  const fn = e.fator_noturno ?? 1;
+  const partes: { tipo: 'normal' | 'extra' | 'noturno'; horas: number; valor_unit: number; total: number }[] = [];
+  if (n(e.horas) > 0 || (n(e.horas_extra) === 0 && n(e.horas_noturnas) === 0))
+    partes.push({ tipo: 'normal', horas: n(e.horas), valor_unit: v, total: round2(q * n(e.horas) * v) });
+  if (n(e.horas_extra) > 0) partes.push({ tipo: 'extra', horas: n(e.horas_extra), valor_unit: round2(v * fe), total: round2(q * n(e.horas_extra) * v * fe) });
+  if (n(e.horas_noturnas) > 0)
+    partes.push({ tipo: 'noturno', horas: n(e.horas_noturnas), valor_unit: round2(v * fn), total: round2(q * n(e.horas_noturnas) * v * fn) });
+  return partes;
+}
+
+export const equipeValor = (e: RdoEquipeItem) => round2(equipePartes(e).reduce((acc, p) => acc + p.total, 0));
 
 export const materialParcial = (m: RdoMaterialItem) => round2((Number(m.quantidade) || 0) * (Number(m.valor_unit) || 0));
 export const materialTaxa = (m: RdoMaterialItem, taxa: number) => round2(materialParcial(m) * (Number(taxa) || 0) / 100);
@@ -292,11 +390,47 @@ export function rdoTotais(rdo: Pick<Rdo, 'equipe' | 'materiais' | 'taxa_adm_perc
  * Valor do homem-hora conforme o dia: dia útil = preço normal;
  * sábado = preço de sábado; domingo ou feriado = preço de domingo/feriado.
  */
+const diaDaSemanaNum = (dataIso: string) => (dataIso ? toDate(dataIso).getDay() : 1);
+
+/** Sábado, domingo ou feriado. */
+export const isFimDeSemana = (dataIso: string, feriado: boolean) => {
+  const d = diaDaSemanaNum(dataIso);
+  return feriado || d === 0 || d === 6;
+};
+
+/**
+ * Valor do homem-hora pelo cadastro de insumos (quando o cliente não tem tabela própria):
+ * dia útil = preço normal; sábado = preço de sábado; domingo ou feriado = preço de domingo/feriado.
+ */
 export function precoPorDia(insumo: InsumoRdo, dataIso: string, feriado: boolean) {
-  const dia = dataIso ? toDate(dataIso).getDay() : 1;
+  const dia = diaDaSemanaNum(dataIso);
   if ((feriado || dia === 0) && insumo.preco_domingo_feriado) return Number(insumo.preco_domingo_feriado);
   if (dia === 6 && insumo.preco_sabado) return Number(insumo.preco_sabado);
   return Number(insumo.preco_unitario) || 0;
+}
+
+/** Valor da hora pela tabela do cliente: sábado, domingo e feriado com o adicional de fim de semana (+100%). */
+export function valorHoraCliente(valorBase: number, dataIso: string, feriado: boolean, cfg: Pick<RdoConfig, 'adicional_fim_semana'>) {
+  return round2(valorBase * (isFimDeSemana(dataIso, feriado) ? 1 + cfg.adicional_fim_semana / 100 : 1));
+}
+
+/** Procura o valor da hora do cliente para a função. */
+export function acharValorHH(tabela: ValorHH[], cliente: string, funcao: string) {
+  const chave = chaveNome(cliente);
+  const coluna = funcaoTabelaHH(funcao);
+  return tabela.find((v) => v.cliente_chave === chave && v.funcao === coluna) || null;
+}
+
+/**
+ * Divide as horas do dia: em dia útil, o que passa da jornada normal é hora extra;
+ * no fim de semana/feriado não há hora extra (tudo já vale +100%).
+ */
+export function dividirHoras(minDiurno: number, minNoturno: number, dataIso: string, feriado: boolean, jornadaNormalHoras: number) {
+  const diurno = Math.round((minDiurno / 60) * 100) / 100;
+  const noturno = Math.round((minNoturno / 60) * 100) / 100;
+  if (isFimDeSemana(dataIso, feriado)) return { horas: diurno, horas_extra: 0, horas_noturnas: noturno };
+  const normais = Math.min(diurno, jornadaNormalHoras);
+  return { horas: normais, horas_extra: Math.round((diurno - normais) * 100) / 100, horas_noturnas: noturno };
 }
 
 export const tipoDiaLabel = (dataIso: string, feriado: boolean) => {
@@ -336,7 +470,17 @@ export async function carregarConfig(): Promise<RdoConfig> {
     taxa_adm_percent: Number(data?.taxa_adm_percent ?? 56),
     responsavel_nome: data?.responsavel_nome || '',
     responsavel_cargo: data?.responsavel_cargo || '',
+    jornada_normal_horas: Number(data?.jornada_normal_horas ?? 8),
+    adicional_hora_extra: Number(data?.adicional_hora_extra ?? 50),
+    adicional_fim_semana: Number(data?.adicional_fim_semana ?? 100),
+    adicional_noturno: Number(data?.adicional_noturno ?? 20),
+    adicional_periculosidade: Number(data?.adicional_periculosidade ?? 30),
   };
+}
+
+export async function carregarValoresHH(): Promise<ValorHH[]> {
+  const { data } = await supabase.from('rdo_valores_hh').select('*').order('cliente_nome').order('funcao');
+  return ((data as ValorHH[]) || []).map((v) => ({ ...v, valor_hora: Number(v.valor_hora) }));
 }
 
 export async function carregarOpcoesClima(): Promise<OpcaoClima[]> {

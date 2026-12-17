@@ -93,6 +93,11 @@ const ENGINEERING_BRANCHES = [
     icon: CalendarCheck,
   },
   {
+    title: 'Tabela de Valores',
+    href: '/rdo/valores',
+    icon: ReceiptText,
+  },
+  {
     title: 'Serviços (TCPO)',
     href: '/finances/services',
     icon: Layers,

@@ -9,7 +9,7 @@ const brl = (v: number) => `R$${n2(v)}`;
 
 interface Props {
   fechamento: Pick<RdoFechamento, 'numero' | 'cliente_nome' | 'solicitante_nome' | 'setor' | 'competencia'> &
-    Partial<Pick<RdoFechamento, 'status' | 'decidido_por_nome' | 'decidido_em' | 'assinatura_img'>>;
+    Partial<Pick<RdoFechamento, 'status' | 'decidido_por_nome' | 'decidido_em' | 'assinatura_img' | 'adicional_periculosidade'>>;
   rdos: Rdo[];
   clima: OpcaoClima[];
   empresa?: { nome?: string; cargo?: string };
@@ -48,7 +48,12 @@ export default function FechamentoSheet({ fechamento, rdos, clima, empresa }: Pr
     }
   });
 
-  const total = ordenados.reduce((acc, r) => acc + Number(r.total_geral || 0), 0);
+  const totalRdos = ordenados.reduce((acc, r) => acc + Number(r.total_geral || 0), 0);
+  const totalMaoObra = ordenados.reduce((acc, r) => acc + Number(r.total_mao_obra || 0), 0);
+  const pctPeric = Number(fechamento.adicional_periculosidade ?? 30);
+  const temPeric = ordenados.some((r) => r.periculosidade);
+  const periculosidade = temPeric ? Math.round(totalMaoObra * pctPeric) / 100 : 0;
+  const total = totalRdos + periculosidade;
   const aprovado = fechamento.status === 'aprovado';
 
   return (
@@ -164,7 +169,7 @@ export default function FechamentoSheet({ fechamento, rdos, clima, empresa }: Pr
             <td colSpan={4} className="c">
               Valor Total de Relatório Gerados
             </td>
-            <td className="r">{brl(total)}</td>
+            <td className="r">{brl(totalRdos)}</td>
           </tr>
         </tbody>
       </table>
@@ -176,6 +181,20 @@ export default function FechamentoSheet({ fechamento, rdos, clima, empresa }: Pr
               2 - Valores totais
             </td>
           </tr>
+          {temPeric && (
+            <>
+              <tr>
+                <td className="c">Relatórios gerados no mês</td>
+                <td className="r">{brl(totalRdos)}</td>
+              </tr>
+              <tr>
+                <td className="c">
+                  Adicional de periculosidade ({pctPeric.toLocaleString('pt-BR')}% sobre a mão de obra do mês: {brl(totalMaoObra)})
+                </td>
+                <td className="r">{brl(periculosidade)}</td>
+              </tr>
+            </>
+          )}
           <tr>
             <td className="c">Valor Total de Relatório Gerados no Mês de {mesAno(fechamento.competencia)}</td>
             <td className="r b" style={{ width: '28mm' }}>

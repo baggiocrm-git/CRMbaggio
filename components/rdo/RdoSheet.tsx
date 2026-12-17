@@ -6,8 +6,7 @@ import {
   OpcaoClima,
   Rdo,
   diaDaSemana,
-  equipeTotalHoras,
-  equipeValor,
+  equipePartes,
   formatData,
   funcaoPadraoDe,
   formatMinutos,
@@ -195,17 +194,23 @@ export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
             <td className="c">Valor Unitario</td>
             <td className="c">Valor Total</td>
           </tr>
-          {rdo.equipe.map((e, i) => (
-            <tr key={i}>
-              <td>{e.funcao}</td>
-              <td className="c">{qtd(e.quantidade)}</td>
-              <td className="c">h</td>
-              <td className="c">{n2(e.horas)}</td>
-              <td className="r">{n2(equipeTotalHoras(e))}</td>
-              <td className="r">{n2(e.valor_unit)}</td>
-              <td className="r">{n2(equipeValor(e))}</td>
-            </tr>
-          ))}
+          {rdo.equipe.flatMap((e, i) =>
+            equipePartes(e).map((p) => (
+              <tr key={`${i}-${p.tipo}`}>
+                <td>
+                  {e.funcao}
+                  {p.tipo === 'extra' && ` - hora extra (+${Math.round(((e.fator_extra ?? 1) - 1) * 100)}%)`}
+                  {p.tipo === 'noturno' && ` - noturno (+${Math.round(((e.fator_noturno ?? 1) - 1) * 100)}%)`}
+                </td>
+                <td className="c">{qtd(e.quantidade)}</td>
+                <td className="c">h</td>
+                <td className="c">{n2(p.horas)}</td>
+                <td className="r">{n2((Number(e.quantidade) || 0) * p.horas)}</td>
+                <td className="r">{n2(p.valor_unit)}</td>
+                <td className="r">{n2(p.total)}</td>
+              </tr>
+            ))
+          )}
           <tr>
             <td colSpan={6} className="c">
               Total Mão de Obra
@@ -264,6 +269,13 @@ export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
               5 - Valores totais
             </td>
           </tr>
+          {rdo.periculosidade && (
+            <tr>
+              <td className="c" colSpan={2} style={{ fontStyle: 'italic' }}>
+                Serviço em área com periculosidade (adicional cobrado no fechamento mensal)
+              </td>
+            </tr>
+          )}
           <tr>
             <td className="c">Total Geral para Mão de Obra, Materiais e Equipamentos</td>
             <td className="r b" style={{ width: '28mm' }}>

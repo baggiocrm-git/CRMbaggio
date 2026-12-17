@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { CalendarCheck, ClipboardList, FileText, Loader2, Plus, Settings2 } from 'lucide-react';
+import { CalendarCheck, ClipboardList, FileText, Loader2, Plus, Settings2, Table2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import { RDO_STATUS_LABEL, RDO_STATUS_STYLE, Rdo, RdoStatus, diaDaSemana, formatData, normalizarRdo } from '@/lib/rdo';
@@ -57,6 +57,9 @@ export default function RdoListPage() {
             <button onClick={() => setCadastros(true)} className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
               <Settings2 size={14} /> Cadastros
             </button>
+            <Link href="/rdo/valores" className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
+              <Table2 size={14} /> Tabela de valores
+            </Link>
             <Link href="/rdo/fechamentos" className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
               <CalendarCheck size={14} /> Fechamento mensal
             </Link>

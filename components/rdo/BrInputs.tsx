@@ -179,3 +179,60 @@ export function TimeInput24({
     />
   );
 }
+
+const numParaTexto = (v: number | null | undefined, casas: number) =>
+  v === null || v === undefined || Number.isNaN(v) ? '' : Number(v).toLocaleString('pt-BR', { maximumFractionDigits: casas, useGrouping: false });
+
+/**
+ * Número com vírgula (padrão brasileiro), sem as setinhas de aumentar/diminuir.
+ * Aceita "4,5" ou "4.5"; guarda o texto enquanto a pessoa digita.
+ */
+export function NumInputBR({
+  value,
+  onChange,
+  disabled,
+  className,
+  casas = 2,
+  placeholder,
+}: {
+  value: number | null | undefined;
+  onChange: (v: number) => void;
+  disabled?: boolean;
+  className?: string;
+  casas?: number;
+  placeholder?: string;
+}) {
+  const [texto, setTexto] = useState(numParaTexto(value, casas));
+  const editando = useRef(false);
+
+  useEffect(() => {
+    if (!editando.current) setTexto(numParaTexto(value, casas));
+  }, [value, casas]);
+
+  return (
+    <input
+      disabled={disabled}
+      inputMode="decimal"
+      placeholder={placeholder}
+      value={texto}
+      onFocus={(e) => {
+        editando.current = true;
+        e.target.select();
+      }}
+      onChange={(e) => {
+        const limpo = e.target.value.replace(/[^\d.,-]/g, '');
+        setTexto(limpo);
+        const nro = Number(limpo.replace(/\./g, '').replace(',', '.'));
+        // "4.5" digitado com ponto também vale como decimal
+        const alt = Number(limpo);
+        const valor = limpo.includes(',') ? nro : alt;
+        onChange(Number.isFinite(valor) ? valor : 0);
+      }}
+      onBlur={() => {
+        editando.current = false;
+        setTexto(numParaTexto(value, casas));
+      }}
+      className={`${className || ''} tabular-nums`}
+    />
+  );
+}

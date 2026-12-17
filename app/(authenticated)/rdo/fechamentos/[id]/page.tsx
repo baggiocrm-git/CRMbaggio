@@ -260,6 +260,12 @@ export default function FechamentoDetalhePage() {
                 <span className="text-slate-400">Materiais / equipamentos</span>
                 <b>{formatCurrency(Number(f.total_materiais || 0))}</b>
               </div>
+              {Number(f.total_periculosidade || 0) > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-amber-300">Periculosidade (+{Number(f.adicional_periculosidade ?? 30).toLocaleString('pt-BR')}% da mão de obra)</span>
+                  <b className="text-amber-300">{formatCurrency(Number(f.total_periculosidade || 0))}</b>
+                </div>
+              )}
               <div className="flex justify-between text-base">
                 <span className="font-black">Total do mês</span>
                 <b className="text-[#d4ff3f]">{formatCurrency(Number(f.total_geral || 0))}</b>
