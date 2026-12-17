@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
-import { authorizeRequest } from '@/lib/server-auth';
+import { ADMIN_ROLES, authorizeRequest, respostaMfaNecessario } from '@/lib/server-auth';
 
 export async function POST(req: Request) {
   try {
@@ -24,6 +24,11 @@ export async function POST(req: Request) {
 
     if (!email || !password || !name || !role) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
+    }
+
+    // Criar um novo administrador exige a confirmação em duas etapas (app autenticador)
+    if (ADMIN_ROLES.includes(String(role)) && authorization.context?.aal !== 'aal2') {
+      return respostaMfaNecessario('criar um usuário administrador');
     }
 
     const { data, error } = await supabaseAdmin.auth.admin.createUser({

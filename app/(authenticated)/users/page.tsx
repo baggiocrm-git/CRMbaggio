@@ -20,6 +20,39 @@ import {
 import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '@/lib/utils';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
+import { CartaoAutenticador, useConfirmacao2FA } from '@/components/security/Autenticador2FA';
+
+const MASTER_EMAIL = 'lucabaggio28@gmail.com';
+const ehMaster = (u?: { email?: string | null } | null) => (u?.email || '').toLowerCase().trim() === MASTER_EMAIL;
+
+/**
+ * Chama uma API de administração; se o servidor pedir a confirmação em duas etapas
+ * (code MFA_REQUIRED), pede o código do app autenticador e tenta de novo.
+ */
+async function chamarAdminApi(
+  endpoint: string,
+  body: unknown,
+  pedirCodigo: (acao: string) => Promise<boolean>
+): Promise<{ ok: boolean; data: Record<string, unknown> }> {
+  for (let tentativa = 0; tentativa < 2; tentativa++) {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) throw new Error('Sessão expirada. Entre novamente.');
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify(body),
+    });
+    const data = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+    if (data.code === 'MFA_REQUIRED' && tentativa === 0) {
+      const acao = String(data.error || '').replace(/^Para /, '').replace(/, confirme.*$/, '') || 'continuar';
+      const confirmado = await pedirCodigo(acao);
+      if (!confirmado) return { ok: false, data: { cancelado: true } };
+      continue;
+    }
+    return { ok: response.ok && !data.error, data };
+  }
+  return { ok: false, data: { error: 'Não foi possível confirmar.' } };
+}
 
 type ManagedRole =
   | 'Administrador'
@@ -31,6 +64,7 @@ type ManagedRole =
   | 'Administrativo Financeiro 2';
 
 export default function UsersManagementPage() {
+  const { pedirCodigo, janela: janela2FA } = useConfirmacao2FA();
   const [users, setUsers] = useState<SupabaseUser[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -113,27 +147,20 @@ export default function UsersManagementPage() {
       alert('Você não pode excluir sua própria conta.');
       return;
     }
+    const alvo = users.find((u) => u.id === userId);
+    if (ehMaster(alvo)) {
+      alert('A conta do Administrador Master é protegida e não pode ser excluída.');
+      return;
+    }
 
     if (!confirm('Tem certeza que deseja excluir este usuário? Esta ação não pode ser desfeita.')) {
       return;
     }
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) return;
-
-      const response = await fetch('/api/admin/delete-user', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify({ id: userId })
-      });
-
-      const data = await response.json();
-      if (data.error) throw new Error(data.error);
-
+      const { ok, data } = await chamarAdminApi('/api/admin/delete-user', { id: userId }, pedirCodigo);
+      if (data.cancelado) return;
+      if (!ok) throw new Error(String(data.error || 'Erro ao excluir usuário.'));
       fetchUsers();
     } catch (err) {
       alert(err instanceof Error ? err.message : 'Erro ao excluir usuário.');
@@ -146,27 +173,15 @@ export default function UsersManagementPage() {
     setError(null);
 
     try {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (!session) throw new Error('No session');
-
       const endpoint = editingUser ? '/api/admin/update-user' : '/api/admin/create-user';
       const body = editingUser 
         ? { id: editingUser.id, name: formData.name, role: formData.role }
         : formData;
 
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${session.access_token}`
-        },
-        body: JSON.stringify(body)
-      });
-
-      const data = await response.json();
-
-      if (data.error) {
-        throw new Error(data.error);
+      const { ok, data } = await chamarAdminApi(endpoint, body, pedirCodigo);
+      if (data.cancelado) return;
+      if (!ok) {
+        throw new Error(String(data.error || 'Erro ao salvar usuário.'));
       }
 
       setIsModalOpen(false);
@@ -205,6 +220,7 @@ export default function UsersManagementPage() {
       />
 
       <div className="p-8 space-y-8">
+        {isAdmin && <CartaoAutenticador />}
         <div className="bg-[#1a1a1a] rounded-3xl border border-slate-800/50 overflow-hidden shadow-sm">
           <div className="p-6 border-b border-slate-800/50 flex items-center justify-between">
             <h3 className="font-black text-lg tracking-tight">Usuários do Sistema</h3>
@@ -279,16 +295,25 @@ export default function UsersManagementPage() {
                       </td>
                       <td className="px-6 py-5 text-right">
                         <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <button onClick={() => handleOpenModal(user)} className="p-1 hover:text-[#d4ff3f] transition-colors">
-                            <Edit2 size={16} />
-                          </button>
-                          <button 
-                            onClick={() => handleDelete(user.id)} 
-                            className={cn("p-1 transition-colors", user.id === currentUser?.id ? "text-slate-700 cursor-not-allowed" : "hover:text-rose-500")}
-                            disabled={user.id === currentUser?.id}
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {ehMaster(user) && (
+                            <span className="inline-flex items-center gap-1 rounded-lg bg-[#d4ff3f]/10 px-2 py-1 text-[9px] font-black uppercase tracking-widest text-[#d4ff3f]" title="Conta do Administrador Master: não pode ser excluída nem alterada por outros usuários">
+                              <Lock size={11} /> Master protegido
+                            </span>
+                          )}
+                          {(!ehMaster(user) || ehMaster(currentUser)) && (
+                            <button onClick={() => handleOpenModal(user)} className="p-1 hover:text-[#d4ff3f] transition-colors">
+                              <Edit2 size={16} />
+                            </button>
+                          )}
+                          {!ehMaster(user) && (
+                            <button 
+                              onClick={() => handleDelete(user.id)} 
+                              className={cn("p-1 transition-colors", user.id === currentUser?.id ? "text-slate-700 cursor-not-allowed" : "hover:text-rose-500")}
+                              disabled={user.id === currentUser?.id}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -428,6 +453,7 @@ export default function UsersManagementPage() {
           </div>
         )}
       </AnimatePresence>
+      {janela2FA}
     </div>
   );
 }

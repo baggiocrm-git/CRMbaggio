@@ -20,7 +20,48 @@ export type AuthorizedUser = {
   role: string | null;
   isAdmin: boolean;
   isInternalUser: boolean;
+  /** 'aal2' quando a sessão foi confirmada com o código do app autenticador (2FA) */
+  aal: 'aal1' | 'aal2' | null;
 };
+
+/** Perfis que contam como administrador para as proteções de 2FA. */
+export const ADMIN_ROLES = ['Administrador', 'Administrador Master', 'Administrador Financeiro'];
+
+export function isMasterUser(user: { email?: string | null } | null | undefined) {
+  return (user?.email || '').toLowerCase().trim() === MASTER_ADMIN_EMAIL;
+}
+
+/** Conta de administrador (Master ou qualquer perfil de administrador). */
+export function isAdminAccount(user: { email?: string | null; user_metadata?: Record<string, unknown> | null } | null | undefined) {
+  if (!user) return false;
+  const role = typeof user.user_metadata?.role === 'string' ? user.user_metadata.role : '';
+  return isMasterUser(user) || ADMIN_ROLES.includes(role);
+}
+
+/** Lê o nível de garantia (aal) do token JWT do Supabase. */
+export function tokenAal(token: string | null): 'aal1' | 'aal2' | null {
+  if (!token) return null;
+  try {
+    const payload = token.split('.')[1];
+    const json = JSON.parse(Buffer.from(payload.replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8'));
+    return json.aal === 'aal2' ? 'aal2' : json.aal === 'aal1' ? 'aal1' : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Respostas padrão das proteções (o front usa o "code" para pedir o código do autenticador). */
+export const respostaMasterProtegido = () =>
+  NextResponse.json(
+    { error: 'A conta do Administrador Master é protegida e não pode ser excluída nem alterada por outros usuários.', code: 'MASTER_PROTEGIDO' },
+    { status: 403 }
+  );
+
+export const respostaMfaNecessario = (acao: string) =>
+  NextResponse.json(
+    { error: `Para ${acao}, confirme com o código de 6 dígitos do seu app autenticador.`, code: 'MFA_REQUIRED' },
+    { status: 403 }
+  );
 
 function getSupabaseAdminClient() {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
@@ -100,6 +141,7 @@ export async function authorizeRequest(
     role,
     isAdmin: isAdminUser(user),
     isInternalUser: isInternalUser(user),
+    aal: tokenAal(token),
   };
 
   if (options?.adminOnly && !authorizedUser.isAdmin) {
