@@ -13,6 +13,7 @@ import {
   Lock,
   Mail,
   PenLine,
+  Pencil,
   Plus,
   RotateCcw,
   Save,
@@ -26,6 +27,9 @@ import { formatCurrency } from '@/lib/utils';
 import {
   ContatoCliente,
   FUNCOES_PADRAO,
+  acharInsumoFuncao,
+  mascaraTelefone,
+  semAcento,
   InsumoRdo,
   OpcaoClima,
   Rdo,
@@ -56,6 +60,7 @@ import {
 import SignaturePad from '@/components/rdo/SignaturePad';
 import ClientAccess from '@/components/rdo/ClientAccess';
 import SearchSelect from '@/components/rdo/SearchSelect';
+import { DateInputBR, TimeInput24 } from '@/components/rdo/BrInputs';
 import EnviarEmailModal, { EmailDraft } from '@/components/rdo/EnviarEmailModal';
 
 const inp =
@@ -92,8 +97,10 @@ const vazio = (taxa: number): Form => ({
   feriado: false,
   hora_entrada: '07:30',
   hora_saida: '17:30',
-  intervalo_inicio: '12:00',
-  intervalo_fim: '13:00',
+  intervalo_inicio: '',
+  intervalo_fim: '',
+  noturno_inicio: '',
+  noturno_fim: '',
   clima_manha_tempo: 'bom',
   clima_manha_condicao: 'estável',
   clima_tarde_tempo: 'bom',
@@ -128,7 +135,15 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [toast, setToast] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
-  const [novoContato, setNovoContato] = useState<null | { modo: 'cliente' | 'solicitante'; empresa: string; nome: string; email: string; setor: string; celular: string }>(null);
+  const [novoContato, setNovoContato] = useState<null | {
+    modo: 'cliente' | 'solicitante' | 'editar_solicitante' | 'editar_cliente';
+    id?: string;
+    empresaOriginal?: string;
+    empresa: string;
+    nome: string;
+    email: string;
+    celular: string;
+  }>(null);
   const [assinando, setAssinando] = useState(false);
   const [assinaturaImg, setAssinaturaImg] = useState<string | null>(null);
   const [assinaturaNome, setAssinaturaNome] = useState('');
@@ -214,15 +229,17 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   }, [form?.cliente_nome]);
 
   // ------------------------------------------------------------- derivados
+  /** Só empresas cadastradas em Contatos na categoria Cliente. */
   const empresas = useMemo(() => {
-    const map = new Map<string, boolean>();
+    const nomes = new Map<string, string>();
     contatos.forEach((c) => {
-      const isCliente = (c.categoria || '').toLowerCase().includes('client');
-      map.set(c.empresa.trim(), (map.get(c.empresa.trim()) || false) || isCliente);
+      if (!semAcento(c.categoria || '').includes('client')) return;
+      const nome = c.empresa.trim();
+      if (!nomes.has(semAcento(nome))) nomes.set(semAcento(nome), nome);
     });
-    return Array.from(map.entries())
-      .sort((a, b) => Number(b[1]) - Number(a[1]) || a[0].localeCompare(b[0]))
-      .map(([nome, isCliente]) => ({ nome, isCliente }));
+    return Array.from(nomes.values())
+      .sort((a, b) => a.localeCompare(b))
+      .map((nome) => ({ nome, isCliente: true }));
   }, [contatos]);
 
   const solicitantes = useMemo(
@@ -261,7 +278,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
 
   const setCliente = (nome: string) => {
     if (nome === '__novo__') {
-      setNovoContato({ modo: 'cliente', empresa: '', nome: '', email: '', setor: '', celular: '' });
+      setNovoContato({ modo: 'cliente', empresa: '', nome: '', email: '', celular: '' });
       return;
     }
     set({ cliente_nome: nome, solicitante_id: null, solicitante_nome: '', setor: '' });
@@ -269,7 +286,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
 
   const setSolicitante = (id: string) => {
     if (id === '__novo__') {
-      setNovoContato({ modo: 'solicitante', empresa: form?.cliente_nome || '', nome: '', email: '', setor: '', celular: '' });
+      setNovoContato({ modo: 'solicitante', empresa: form?.cliente_nome || '', nome: '', email: '', celular: '' });
       return;
     }
     const c = contatos.find((x) => x.id === id);
@@ -277,49 +294,76 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   };
 
   const salvarContato = async () => {
-    if (!novoContato || !novoContato.empresa.trim() || !novoContato.nome.trim()) return;
+    if (!novoContato) return;
+    const empresa = novoContato.empresa.trim();
+    const nome = novoContato.nome.trim();
+    if (!empresa || (novoContato.modo !== 'editar_cliente' && !nome)) return;
     setBusy('contato');
     try {
-      const { data, error } = await supabase
-        .from('contatos')
-        .insert({
-          // Contatos não aceita campos nulos: vão como texto vazio, igual à tela de Contatos
-          empresa: novoContato.empresa.trim(),
-          nome: novoContato.nome.trim(),
-          email: novoContato.email.trim(),
-          telefone: '',
-          celular: novoContato.celular.trim(),
-          notas: '',
-          setor: novoContato.setor.trim(),
-          categoria: 'Cliente',
-        })
-        .select('id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id')
-        .single();
-      if (error) throw error;
-      await carregarContatos();
-      const c = data as ContatoCliente;
-      set({ cliente_nome: c.empresa, solicitante_id: c.id, solicitante_nome: c.nome, setor: c.setor || '' });
+      if (novoContato.modo === 'editar_cliente') {
+        // Renomeia a empresa em todos os contatos (solicitantes) dela
+        const antigo = novoContato.empresaOriginal || '';
+        if (antigo && antigo !== empresa) {
+          const ids = contatos.filter((c) => semAcento(c.empresa) === semAcento(antigo)).map((c) => c.id);
+          const { error } = await supabase.from('contatos').update({ empresa }).in('id', ids);
+          if (error) throw error;
+          if (form && semAcento(form.cliente_nome) === semAcento(antigo) && editable) set({ cliente_nome: empresa });
+        }
+        await carregarContatos();
+        notify('ok', 'Cliente atualizado. RDOs já emitidos mantêm o nome antigo.');
+      } else if (novoContato.modo === 'editar_solicitante' && novoContato.id) {
+        const { error } = await supabase
+          .from('contatos')
+          .update({ nome, email: novoContato.email.trim(), celular: novoContato.celular.trim() })
+          .eq('id', novoContato.id);
+        if (error) throw error;
+        await carregarContatos();
+        if (form?.solicitante_id === novoContato.id && editable) set({ solicitante_nome: nome });
+        notify('ok', 'Solicitante atualizado.');
+      } else {
+        const { data, error } = await supabase
+          .from('contatos')
+          .insert({
+            // Contatos não aceita campos nulos: vão como texto vazio, igual à tela de Contatos
+            empresa,
+            nome,
+            email: novoContato.email.trim(),
+            telefone: '',
+            celular: novoContato.celular.trim(),
+            notas: '',
+            categoria: 'Cliente',
+          })
+          .select('id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id')
+          .single();
+        if (error) throw error;
+        await carregarContatos();
+        const c = data as ContatoCliente;
+        set({ cliente_nome: c.empresa, solicitante_id: c.id, solicitante_nome: c.nome });
+      }
       setNovoContato(null);
     } catch (err) {
-      notify('error', errMsg(err, 'Erro ao cadastrar contato.'));
+      notify('error', errMsg(err, 'Erro ao salvar o contato.'));
     } finally {
       setBusy(null);
     }
   };
 
   // Equipe (mão de obra / homem-hora)
-  const addFuncao = (insumoId?: string) => {
+  /** Função padrão (botão) ou "Outra função" (escolhe na lista de insumos de mão de obra). */
+  const addFuncao = (funcaoPadrao?: string) => {
     if (!form) return;
-    const ins = maoDeObra.find((m) => m.id === insumoId);
+    const ins = funcaoPadrao ? acharInsumoFuncao(funcaoPadrao, maoDeObra) : undefined;
     set({
       equipe: [
         ...form.equipe,
         {
           insumo_id: ins?.id || null,
-          funcao: ins?.descricao || '',
+          funcao: funcaoPadrao || '',
           quantidade: 1,
           horas: horasDia,
           valor_unit: ins ? precoPorDia(ins, form.data, form.feriado) : 0,
+          // sem insumo encontrado, libera a lista para escolher
+          outra: !funcaoPadrao || !ins,
         },
       ],
     });
@@ -330,7 +374,10 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     if (!form) return;
     const ins = maoDeObra.find((m) => m.id === insumoId);
     if (!ins) return;
-    updEquipe(i, { insumo_id: ins.id, funcao: ins.descricao, valor_unit: precoPorDia(ins, form.data, form.feriado) });
+    const atual = form.equipe[i];
+    // Linha de função padrão sem insumo achado mantém o nome padrão (coluna certa no PDF)
+    const nome = atual && FUNCOES_PADRAO.includes(atual.funcao) ? atual.funcao : ins.descricao;
+    updEquipe(i, { insumo_id: ins.id, funcao: nome, valor_unit: precoPorDia(ins, form.data, form.feriado) });
   };
 
   // Materiais / equipamentos
@@ -421,6 +468,8 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         hora_saida: form.hora_saida || null,
         intervalo_inicio: form.intervalo_inicio || null,
         intervalo_fim: form.intervalo_fim || null,
+        noturno_inicio: form.noturno_inicio || null,
+        noturno_fim: form.noturno_fim || null,
         clima_manha_tempo: form.clima_manha_tempo,
         clima_manha_condicao: form.clima_manha_condicao,
         clima_tarde_tempo: form.clima_tarde_tempo,
@@ -549,13 +598,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   }
 
   const opcoesMo = (atual: RdoEquipeItem) => {
-    const lista = [...maoDeObra];
-    // Funções padrão primeiro
-    lista.sort((a, b) => {
-      const ia = FUNCOES_PADRAO.findIndex((f) => a.descricao.toLowerCase().startsWith(f.toLowerCase().replace('.', '')));
-      const ib = FUNCOES_PADRAO.findIndex((f) => b.descricao.toLowerCase().startsWith(f.toLowerCase().replace('.', '')));
-      return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.descricao.localeCompare(b.descricao);
-    });
+    const lista = [...maoDeObra].sort((a, b) => a.descricao.localeCompare(b.descricao));
     if (atual.insumo_id && !lista.some((m) => m.id === atual.insumo_id)) {
       lista.unshift({ id: atual.insumo_id, descricao: atual.funcao, unidade: 'h', preco_unitario: atual.valor_unit, tipo: 'mo' });
     }
@@ -635,19 +678,30 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                 ...(form.cliente_nome && !empresas.some((e) => e.nome.toLowerCase() === form.cliente_nome.toLowerCase())
                   ? [{ value: form.cliente_nome, label: form.cliente_nome }]
                   : []),
-                ...empresas.map((e) => ({ value: e.nome, label: e.nome, hint: e.isCliente ? undefined : 'contato' })),
+                ...empresas.map((e) => ({ value: e.nome, label: e.nome })),
               ]}
               createLabel={(t) => (t ? `Cadastrar novo cliente "${t}"` : 'Cadastrar novo cliente')}
-              onCreate={(t) => setNovoContato({ modo: 'cliente', empresa: t, nome: '', email: '', setor: '', celular: '' })}
+              onCreate={(t) => setNovoContato({ modo: 'cliente', empresa: t, nome: '', email: '', celular: '' })}
             />
+            {form.cliente_nome && (
+              <button
+                type="button"
+                onClick={() =>
+                  setNovoContato({ modo: 'editar_cliente', empresaOriginal: form.cliente_nome, empresa: form.cliente_nome, nome: '', email: '', celular: '' })
+                }
+                className="mt-1 flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-[#d4ff3f]"
+              >
+                <Pencil size={11} /> Editar cliente
+              </button>
+            )}
           </div>
           <div>
             <label className={lbl}>Relatório nº</label>
-            <input disabled={!editable} value={form.numero} onChange={(e) => set({ numero: e.target.value })} className={`${inp} font-black`} placeholder="R2141-26" />
+            <input disabled={!editable} value={form.numero} onChange={(e) => set({ numero: e.target.value })} className={`${inp} font-black`} placeholder="R-0001-26" />
           </div>
           <div>
             <label className={lbl}>Data do relatório</label>
-            <input disabled={!editable} type="date" value={form.data} onChange={(e) => setData(e.target.value)} className={inp} />
+            <DateInputBR disabled={!editable} value={form.data} onChange={setData} className={inp} />
           </div>
 
           <div className="md:col-span-2">
@@ -671,6 +725,23 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             {solicitante && (
               <div className="mt-1 flex flex-wrap items-center gap-3 text-[10px] text-slate-500">
                 <span>{solicitante.email || 'sem e-mail cadastrado'}</span>
+                {solicitante.celular && <span>{mascaraTelefone(solicitante.celular)}</span>}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNovoContato({
+                      modo: 'editar_solicitante',
+                      id: solicitante.id,
+                      empresa: solicitante.empresa,
+                      nome: solicitante.nome,
+                      email: solicitante.email || '',
+                      celular: mascaraTelefone(solicitante.celular || ''),
+                    })
+                  }
+                  className="flex items-center gap-1 font-black uppercase tracking-widest hover:text-[#d4ff3f]"
+                >
+                  <Pencil size={11} /> Editar
+                </button>
                 <ClientAccess contato={solicitante} onLinked={() => carregarContatos()} />
               </div>
             )}
@@ -709,25 +780,22 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         {/* Jornada e clima */}
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
           <section className={card}>
-            <p className={secTitle}>Horário de trabalho</p>
-            <div className="grid grid-cols-[1fr_1fr_1fr] items-end gap-3">
-              <span className="text-[10px] font-bold text-slate-400">Hora trabalhada</span>
-              <div>
-                <label className={lbl}>Entrada</label>
-                <input disabled={!editable} type="time" value={form.hora_entrada?.slice(0, 5) || ''} onChange={(e) => set({ hora_entrada: e.target.value })} className={inp} />
-              </div>
-              <div>
-                <label className={lbl}>Saída</label>
-                <input disabled={!editable} type="time" value={form.hora_saida?.slice(0, 5) || ''} onChange={(e) => set({ hora_saida: e.target.value })} className={inp} />
-              </div>
+            <p className={secTitle}>Horário de trabalho (24h)</p>
+            <div className="grid grid-cols-[1.3fr_1fr_1fr] items-end gap-3">
+              <span />
+              <span className={lbl}>Início</span>
+              <span className={lbl}>Fim</span>
+              <span className="text-[10px] font-bold text-slate-400">Diurno (manhã e tarde)</span>
+              <TimeInput24 disabled={!editable} value={form.hora_entrada} onChange={(v) => set({ hora_entrada: v })} className={inp} />
+              <TimeInput24 disabled={!editable} value={form.hora_saida} onChange={(v) => set({ hora_saida: v })} className={inp} />
               <span className="text-[10px] font-bold text-slate-400">Intervalo</span>
-              <div>
-                <input disabled={!editable} type="time" value={form.intervalo_inicio?.slice(0, 5) || ''} onChange={(e) => set({ intervalo_inicio: e.target.value })} className={inp} />
-              </div>
-              <div>
-                <input disabled={!editable} type="time" value={form.intervalo_fim?.slice(0, 5) || ''} onChange={(e) => set({ intervalo_fim: e.target.value })} className={inp} />
-              </div>
+              <TimeInput24 disabled={!editable} value={form.intervalo_inicio} onChange={(v) => set({ intervalo_inicio: v })} className={inp} />
+              <TimeInput24 disabled={!editable} value={form.intervalo_fim} onChange={(v) => set({ intervalo_fim: v })} className={inp} />
+              <span className="text-[10px] font-bold text-slate-400">Noturno</span>
+              <TimeInput24 disabled={!editable} value={form.noturno_inicio} onChange={(v) => set({ noturno_inicio: v })} className={inp} />
+              <TimeInput24 disabled={!editable} value={form.noturno_fim} onChange={(v) => set({ noturno_fim: v })} className={inp} />
             </div>
+            <p className="mt-2 text-[9px] text-slate-600">Intervalo e noturno ficam em branco quando não houver. Digite só os números: 0730 vira 07:30.</p>
             <div className="mt-3 flex items-center justify-between rounded-xl bg-[#0a0a0a] px-3 py-2">
               <span className="text-[9px] font-black uppercase tracking-widest text-slate-500">Horas trabalhadas</span>
               <span className="text-lg font-black text-[#d4ff3f]">{formatMinutos(minutos)}</span>
@@ -802,14 +870,18 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                 {form.equipe.map((e, i) => (
                   <tr key={i}>
                     <td className="py-1 pr-2">
-                      <select disabled={!editable} value={e.insumo_id || ''} onChange={(ev) => escolherFuncao(i, ev.target.value)} className={inp}>
-                        <option value="">Escolha a função…</option>
-                        {opcoesMo(e).map((m) => (
-                          <option key={m.id} value={m.id}>
-                            {m.descricao}
-                          </option>
-                        ))}
-                      </select>
+                      {e.outra ? (
+                        <select disabled={!editable} value={e.insumo_id || ''} onChange={(ev) => escolherFuncao(i, ev.target.value)} className={inp}>
+                          <option value="">{FUNCOES_PADRAO.includes(e.funcao) ? `${e.funcao}: escolha o insumo…` : 'Escolha a função…'}</option>
+                          {opcoesMo(e).map((m) => (
+                            <option key={m.id} value={m.id}>
+                              {m.descricao}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className="block px-1 py-1.5 text-xs font-bold text-white">{e.funcao}</span>
+                      )}
                     </td>
                     <td className="px-1 py-1">
                       <input disabled={!editable} type="number" min={0} step={1} value={e.quantidade} onChange={(ev) => updEquipe(i, { quantidade: num(ev.target.value) })} className={`${inp} text-center`} />
@@ -837,13 +909,13 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             {editable ? (
               <div className="flex flex-wrap gap-2">
                 {FUNCOES_PADRAO.map((f) => {
-                  const ins = maoDeObra.find((m) => m.descricao.toLowerCase().startsWith(f.toLowerCase().replace('.', '')));
+                  const ins = acharInsumoFuncao(f, maoDeObra);
                   return (
                     <button
                       key={f}
-                      onClick={() => addFuncao(ins?.id)}
+                      onClick={() => addFuncao(f)}
                       className="rounded-lg border border-slate-800 px-2.5 py-1 text-[10px] font-bold text-slate-300 hover:border-[#d4ff3f]/40 hover:text-[#d4ff3f]"
-                      title={ins ? `${ins.descricao} · ${formatCurrency(precoPorDia(ins, form.data, form.feriado))}/h` : 'Não encontrado nos insumos: escolha na lista'}
+                      title={ins ? `${ins.descricao} · ${formatCurrency(precoPorDia(ins, form.data, form.feriado))}/h` : 'Não achei esta função nos insumos de mão de obra: escolha o insumo na linha'}
                     >
                       + {f}
                     </button>
@@ -1140,50 +1212,71 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         </div>
       </div>
 
-      {/* Novo cliente / solicitante */}
+      {/* Cliente / solicitante: cadastrar ou editar */}
       {novoContato && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-md space-y-3 rounded-3xl border border-slate-800 bg-[#1a1a1a] p-6">
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-black">
-                <UserPlus size={18} /> {novoContato.modo === 'cliente' ? 'Novo cliente' : `Novo solicitante · ${novoContato.empresa}`}
+                {novoContato.modo.startsWith('editar') ? <Pencil size={18} /> : <UserPlus size={18} />}{' '}
+                {novoContato.modo === 'cliente'
+                  ? 'Novo cliente'
+                  : novoContato.modo === 'solicitante'
+                    ? `Novo solicitante · ${novoContato.empresa}`
+                    : novoContato.modo === 'editar_cliente'
+                      ? 'Editar cliente'
+                      : `Editar solicitante · ${novoContato.empresa}`}
               </h3>
               <button onClick={() => setNovoContato(null)} className="text-slate-500 hover:text-white">
                 <X size={18} />
               </button>
             </div>
-            {novoContato.modo === 'cliente' && (
+            {(novoContato.modo === 'cliente' || novoContato.modo === 'editar_cliente') && (
               <div>
                 <label className={lbl}>Empresa (cliente)</label>
                 <input value={novoContato.empresa} onChange={(e) => setNovoContato({ ...novoContato, empresa: e.target.value })} className={inp} placeholder="Ex.: Continental" />
               </div>
             )}
-            <div>
-              <label className={lbl}>Nome do solicitante</label>
-              <input value={novoContato.nome} onChange={(e) => setNovoContato({ ...novoContato, nome: e.target.value })} className={inp} />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className={lbl}>E-mail</label>
-                <input value={novoContato.email} onChange={(e) => setNovoContato({ ...novoContato, email: e.target.value })} className={inp} />
-              </div>
-              <div>
-                <label className={lbl}>Celular</label>
-                <input value={novoContato.celular} onChange={(e) => setNovoContato({ ...novoContato, celular: e.target.value })} className={inp} />
-              </div>
-            </div>
-            <div>
-              <label className={lbl}>Setor / área</label>
-              <input value={novoContato.setor} onChange={(e) => setNovoContato({ ...novoContato, setor: e.target.value })} className={inp} placeholder="Ex.: Administração - CS" />
-            </div>
-            <p className="text-[10px] text-slate-500">Fica salvo em Contatos, na categoria Cliente.</p>
+            {novoContato.modo !== 'editar_cliente' && (
+              <>
+                <div>
+                  <label className={lbl}>Nome do solicitante</label>
+                  <input value={novoContato.nome} onChange={(e) => setNovoContato({ ...novoContato, nome: e.target.value })} className={inp} />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className={lbl}>E-mail</label>
+                    <input type="email" value={novoContato.email} onChange={(e) => setNovoContato({ ...novoContato, email: e.target.value })} className={inp} />
+                  </div>
+                  <div>
+                    <label className={lbl}>Celular</label>
+                    <input
+                      inputMode="tel"
+                      value={novoContato.celular}
+                      onChange={(e) => setNovoContato({ ...novoContato, celular: mascaraTelefone(e.target.value) })}
+                      className={inp}
+                      placeholder="(42) 98433-0194"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
+            <p className="text-[10px] text-slate-500">
+              {novoContato.modo === 'editar_cliente'
+                ? 'O novo nome vale para todos os solicitantes desta empresa em Contatos. RDOs já emitidos mantêm o nome antigo.'
+                : novoContato.modo === 'editar_solicitante'
+                  ? 'Altera o cadastro em Contatos. O setor é preenchido no próprio RDO.'
+                  : 'Fica salvo em Contatos, na categoria Cliente. O setor é preenchido no próprio RDO.'}
+            </p>
             <div className="flex justify-end">
               <button
                 onClick={salvarContato}
-                disabled={busy === 'contato' || !novoContato.empresa.trim() || !novoContato.nome.trim()}
+                disabled={
+                  busy === 'contato' || !novoContato.empresa.trim() || (novoContato.modo !== 'editar_cliente' && !novoContato.nome.trim())
+                }
                 className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
               >
-                {busy === 'contato' && <Loader2 size={14} className="animate-spin" />} Cadastrar
+                {busy === 'contato' && <Loader2 size={14} className="animate-spin" />} {novoContato.modo.startsWith('editar') ? 'Salvar' : 'Cadastrar'}
               </button>
             </div>
           </div>

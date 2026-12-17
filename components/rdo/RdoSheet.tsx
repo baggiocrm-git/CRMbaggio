@@ -9,6 +9,7 @@ import {
   equipeTotalHoras,
   equipeValor,
   formatData,
+  funcaoPadraoDe,
   formatMinutos,
   hhmm,
   iconeClima,
@@ -33,10 +34,11 @@ interface Props {
 /** Folha A4 do RDO diário, no layout do modelo R2140-26. */
 export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
   const totais = rdoTotais(rdo);
-  const funcoesExtras = rdo.equipe.map((e) => e.funcao).filter((f) => f && !FUNCOES_PADRAO.some((p) => p.toLowerCase() === f.toLowerCase()));
+  const colunaDe = (funcao: string) => funcaoPadraoDe(funcao) || funcao;
+  const funcoesExtras = rdo.equipe.map((e) => e.funcao).filter((f) => f && !funcaoPadraoDe(f));
   const colunas = [...FUNCOES_PADRAO, ...Array.from(new Set(funcoesExtras))];
-  const qtdPorFuncao = (funcao: string) =>
-    rdo.equipe.filter((e) => e.funcao.toLowerCase() === funcao.toLowerCase()).reduce((acc, e) => acc + (Number(e.quantidade) || 0), 0);
+  const qtdPorFuncao = (coluna: string) =>
+    rdo.equipe.filter((e) => colunaDe(e.funcao) === coluna).reduce((acc, e) => acc + (Number(e.quantidade) || 0), 0);
   const atividades = rdo.atividades.length ? rdo.atividades : [''];
 
   return (
@@ -73,17 +75,17 @@ export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
           <thead>
             <tr>
               <th style={{ textAlign: 'left' }}>Horário de trabalho</th>
-              <th>Entrada</th>
-              <th>Saída</th>
+              <th>Início</th>
+              <th>Fim</th>
               <th>Horas Trab.</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td>Hora trabalhada</td>
+              <td>Diurno</td>
               <td className="c">{hhmm(rdo.hora_entrada)}</td>
               <td className="c">{hhmm(rdo.hora_saida)}</td>
-              <td className="c" rowSpan={2}>
+              <td className="c" rowSpan={3}>
                 {formatMinutos(minutosTrabalhados(rdo))}
               </td>
             </tr>
@@ -91,6 +93,11 @@ export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
               <td>Intervalo</td>
               <td className="c">{hhmm(rdo.intervalo_inicio)}</td>
               <td className="c">{hhmm(rdo.intervalo_fim)}</td>
+            </tr>
+            <tr>
+              <td>Noturno</td>
+              <td className="c">{hhmm(rdo.noturno_inicio)}</td>
+              <td className="c">{hhmm(rdo.noturno_fim)}</td>
             </tr>
           </tbody>
         </table>

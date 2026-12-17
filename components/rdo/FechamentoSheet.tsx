@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { OpcaoClima, Rdo, RdoFechamento, diaDaSemana, equipeTotalHoras, formatData, iconeClima, mesAno } from '@/lib/rdo';
+import { OpcaoClima, Rdo, RdoFechamento, diaDaSemana, equipeTotalHoras, formatData, funcaoPadraoDe, iconeClima, mesAno } from '@/lib/rdo';
 import { Assinaturas, Paper } from '@/components/rdo/RdoPaper';
 
 const n2 = (v: number) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -23,7 +23,12 @@ export default function FechamentoSheet({ fechamento, rdos, clima, empresa }: Pr
 
   // Horas totais por função
   const horas = new Map<string, number>();
-  ordenados.forEach((r) => r.equipe.forEach((e) => horas.set(e.funcao, (horas.get(e.funcao) || 0) + equipeTotalHoras(e))));
+  ordenados.forEach((r) =>
+    r.equipe.forEach((e) => {
+      const nome = funcaoPadraoDe(e.funcao) || e.funcao;
+      horas.set(nome, (horas.get(nome) || 0) + equipeTotalHoras(e));
+    })
+  );
   const horasLista = Array.from(horas.entries());
   const horasLinhas: [string, number][][] = [];
   for (let i = 0; i < horasLista.length; i += 2) horasLinhas.push(horasLista.slice(i, i + 2));

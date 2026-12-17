@@ -10,6 +10,8 @@ export type FechamentoStatus = 'rascunho' | 'enviado' | 'aprovado' | 'recusado';
 export interface RdoEquipeItem {
   insumo_id: string | null;
   funcao: string;
+  /** true quando veio de "+ Outra função": só essa linha permite trocar a função na lista */
+  outra?: boolean;
   quantidade: number;
   horas: number;
   valor_unit: number;
@@ -39,6 +41,8 @@ export interface Rdo {
   hora_saida: string | null;
   intervalo_inicio: string | null;
   intervalo_fim: string | null;
+  noturno_inicio: string | null;
+  noturno_fim: string | null;
   clima_manha_tempo: string | null;
   clima_manha_condicao: string | null;
   clima_tarde_tempo: string | null;
@@ -162,7 +166,47 @@ export const DIAS_SEMANA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-
 export const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
 /** Funções mais usadas, na ordem do modelo. */
-export const FUNCOES_PADRAO = ['Encarregado', 'Oficial', 'Ajudante', 'Serralheiro', 'Técnico Seg.', 'Projetista'];
+export const FUNCOES_PADRAO = ['Encarregado', 'Oficial', 'Ajudante', 'Serralheiro', 'Técnico Seg.', 'Telhadista'];
+
+/** Palavras usadas para achar cada função no cadastro de insumos de mão de obra. */
+const FUNCAO_PALAVRAS: Record<string, string[]> = {
+  'Encarregado': ['encarregado'],
+  'Oficial': ['oficial'],
+  'Ajudante': ['ajudante', 'servente'],
+  'Serralheiro': ['serralheiro'],
+  'Técnico Seg.': ['tecnico de seguranca', 'tecnico seguranca', 'tecnico seg', 'tec. seg', 'tec seg', 'seguranca do trabalho', 'tst'],
+  'Telhadista': ['telhadista'],
+};
+
+export const semAcento = (v: string) =>
+  v
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+/** Nome da coluna padrão (Encarregado, Oficial…) de uma função gravada no RDO, ou null. */
+export function funcaoPadraoDe(funcao: string) {
+  if (!funcao) return null;
+  return FUNCOES_PADRAO.find((f) => f === funcao || acharInsumoFuncao(f, [{ descricao: funcao }])) || null;
+}
+
+/** Encontra o insumo de mão de obra de uma função padrão (sem depender de acento ou abreviação). */
+export function acharInsumoFuncao<T extends { descricao: string }>(funcao: string, insumos: T[]): T | undefined {
+  const palavras = FUNCAO_PALAVRAS[funcao] || [semAcento(funcao)];
+  const desc = (i: T) => semAcento(i.descricao);
+  // 1º: descrição começa com a palavra; 2º: contém a palavra
+  for (const p of palavras) {
+    const achou = insumos.find((i) => desc(i).startsWith(p));
+    if (achou) return achou;
+  }
+  for (const p of palavras) {
+    const achou = insumos.find((i) => (p.length <= 3 ? desc(i).split(/[^a-z]+/).includes(p) : desc(i).includes(p)));
+    if (achou) return achou;
+  }
+  return undefined;
+}
 
 // ---------------------------------------------------------------------------
 // Datas e horas
@@ -188,17 +232,38 @@ const toMinutes = (value: string | null | undefined) => {
   return h * 60 + m;
 };
 
-/** Horas trabalhadas = (saída - entrada) - (fim do intervalo - início do intervalo). */
-export function minutosTrabalhados(rdo: Pick<Rdo, 'hora_entrada' | 'hora_saida' | 'intervalo_inicio' | 'intervalo_fim'>) {
-  const ent = toMinutes(rdo.hora_entrada);
-  const sai = toMinutes(rdo.hora_saida);
-  if (ent === null || sai === null) return 0;
-  let total = sai - ent;
-  if (total < 0) total += 24 * 60; // virada de dia
+const duracao = (inicio: string | null | undefined, fim: string | null | undefined) => {
+  const a = toMinutes(inicio);
+  const b = toMinutes(fim);
+  if (a === null || b === null) return 0;
+  let d = b - a;
+  if (d < 0) d += 24 * 60; // virada de dia (ex.: noturno 22:00 às 05:00)
+  return d;
+};
+
+/**
+ * Horas trabalhadas = diurno (entrada → saída) − intervalo + noturno.
+ * Intervalo e noturno em branco não contam.
+ */
+export function minutosTrabalhados(
+  rdo: Pick<Rdo, 'hora_entrada' | 'hora_saida' | 'intervalo_inicio' | 'intervalo_fim'> & Partial<Pick<Rdo, 'noturno_inicio' | 'noturno_fim'>>
+) {
+  const diurno = duracao(rdo.hora_entrada, rdo.hora_saida);
   const ii = toMinutes(rdo.intervalo_inicio);
   const fi = toMinutes(rdo.intervalo_fim);
-  if (ii !== null && fi !== null && fi > ii) total -= fi - ii;
-  return Math.max(total, 0);
+  const intervalo = ii !== null && fi !== null && fi > ii ? fi - ii : 0;
+  const noturno = duracao(rdo.noturno_inicio, rdo.noturno_fim);
+  return Math.max(diurno - intervalo, 0) + noturno;
+}
+
+/** Máscara de telefone brasileiro: (42) 98433-0194 ou (42) 3333-4444. */
+export function mascaraTelefone(v: string) {
+  const d = (v || '').replace(/\D/g, '').slice(0, 11);
+  if (d.length === 0) return '';
+  if (d.length <= 2) return `(${d}`;
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
 }
 
 export const formatMinutos = (min: number) =>
