@@ -39,7 +39,18 @@ interface Contact {
   phone: string;
   cellphone: string;
   info: string;
+  /** Cliente do RDO a que o contato está ligado (solicitante). */
+  rdoClienteId: string | null;
+  /** Linha que representa um Cliente do RDO ainda sem solicitante (não é um contato). */
+  virtual?: boolean;
 }
+
+type BaseFiltro = 'TODOS' | 'AGENDA' | 'RDO';
+const BASE_OPTIONS = [
+  { value: 'TODOS', label: 'Todos' },
+  { value: 'AGENDA', label: 'Contatos telefônicos' },
+  { value: 'RDO', label: 'Clientes do RDO' },
+];
 
 interface AiSearchResult {
   title: string;
@@ -189,7 +200,9 @@ export default function ContactsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<'TODOS' | 'NOME' | 'EMPRESA' | 'TELEFONE'>('TODOS');
   const [categoryFilter, setCategoryFilter] = useState('TODOS');
-  const [openDropdown, setOpenDropdown] = useState<'filter' | 'category' | null>(null);
+  const [baseFilter, setBaseFilter] = useState<BaseFiltro>('TODOS');
+  const [rdoClientes, setRdoClientes] = useState<{ id: string; nome: string; ativo: boolean }[]>([]);
+  const [openDropdown, setOpenDropdown] = useState<'filter' | 'category' | 'base' | null>(null);
   const [customCategories, setCustomCategories] = useState<string[]>([]);
   const [newCategoryDraft, setNewCategoryDraft] = useState('');
   const [isImporting, setIsImporting] = useState(false);
@@ -210,6 +223,7 @@ export default function ContactsPage() {
     telefone: '',
     celular: '',
     notas: '',
+    rdo_cliente_id: '',
   });
 
   const fetchContactCategories = useCallback(async () => {
@@ -236,12 +250,15 @@ export default function ContactsPage() {
   const fetchContacts = useCallback(async () => {
     try {
       setIsLoading(true);
-      const { data, error } = await supabase
-        .from('contatos')
-        .select('*')
-        .order('nome', { ascending: true });
+      const [{ data, error }, rdo] = await Promise.all([
+        supabase.from('contatos').select('*').order('nome', { ascending: true }),
+        supabase.from('rdo_clientes').select('id, nome, ativo').order('nome'),
+      ]);
 
       if (error) throw error;
+      // Sem a migração do cadastro de clientes do RDO, segue só com a agenda
+      const clientesRdo = rdo.error ? [] : ((rdo.data as { id: string; nome: string; ativo: boolean }[]) || []);
+      setRdoClientes(clientesRdo);
       
       const mappedContacts = (data || []).map((c: Record<string, unknown>) => {
         const name = decodeMojibake((c.nome || '') as string);
@@ -256,10 +273,28 @@ export default function ContactsPage() {
           phone: decodeMojibake((c.telefone || '') as string),
           cellphone: decodeMojibake((c.celular || '') as string),
           info: decodeMojibake((c.notas || '') as string),
+          rdoClienteId: (c.rdo_cliente_id as string | null) || null,
         };
       });
 
-      setContacts(mappedContacts);
+      // Clientes do RDO que ainda não têm solicitante aparecem como uma linha da empresa
+      const comSolicitante = new Set(mappedContacts.map((c) => c.rdoClienteId).filter(Boolean));
+      const clientesSemSolicitante: Contact[] = clientesRdo
+        .filter((c) => !comSolicitante.has(c.id))
+        .map((c) => ({
+          id: `rdo-cliente:${c.id}`,
+          company: c.nome,
+          name: '',
+          category: 'Cliente do RDO',
+          email: '',
+          phone: '',
+          cellphone: '',
+          info: c.ativo ? 'Sem solicitante cadastrado' : 'Inativo no RDO',
+          rdoClienteId: c.id,
+          virtual: true,
+        }));
+
+      setContacts([...mappedContacts, ...clientesSemSolicitante]);
     } catch (error: unknown) {
       console.error('Error fetching contacts:', error);
       let errorMessage = String(error);
@@ -332,7 +367,7 @@ export default function ContactsPage() {
   const stats = [
     { label: 'Total de Clientes', value: contacts.filter(c => c.category === 'Cliente').length.toString(), icon: UserCheck, color: 'text-blue-600', bg: 'bg-blue-600/10' },
     { label: 'Fornecedores', value: contacts.filter(c => c.category === 'Fornecedor').length.toString(), icon: Truck, color: 'text-amber-600', bg: 'bg-amber-600/10' },
-    { label: 'Total de Contatos', value: contacts.length.toString(), icon: TrendingUp, color: 'text-emerald-600', bg: 'bg-emerald-600/10' },
+    { label: 'Total de Contatos', value: contacts.filter(c => !c.virtual).length.toString(), icon: TrendingUp, color: 'text-emerald-600', bg: 'bg-emerald-600/10' },
   ];
 
   const handleOpenModal = (contact?: Contact) => {
@@ -346,6 +381,7 @@ export default function ContactsPage() {
         telefone: contact.phone,
         celular: contact.cellphone,
         notas: contact.info,
+        rdo_cliente_id: contact.rdoClienteId || '',
       });
     } else {
       setEditingContact(null);
@@ -357,6 +393,7 @@ export default function ContactsPage() {
         telefone: '',
         celular: '',
         notas: '',
+        rdo_cliente_id: baseFilter === 'RDO' ? rdoClientes[0]?.id || '' : '',
       });
     }
     setIsModalOpen(true);
@@ -403,7 +440,11 @@ export default function ContactsPage() {
   };
 
   const filteredContacts = contacts.filter(contact => {
-    const matchesCategory = categoryFilter === 'TODOS' || contact.category.toUpperCase() === categoryFilter.toUpperCase();
+    const matchesBase =
+      baseFilter === 'TODOS' || (baseFilter === 'RDO' ? Boolean(contact.rdoClienteId) : !contact.rdoClienteId && !contact.virtual);
+    if (!matchesBase) return false;
+    const matchesCategory =
+      categoryFilter === 'TODOS' || contact.category.toUpperCase() === categoryFilter.toUpperCase() || (contact.virtual && baseFilter === 'RDO');
 
     let matchesSearch = true;
     if (searchQuery) {
@@ -648,18 +689,23 @@ export default function ContactsPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const { rdo_cliente_id, ...campos } = formData;
+    const rdoCliente = rdoClientes.find((c) => c.id === rdo_cliente_id);
+    // Sem a migração do RDO a coluna não existe: só envia quando há clientes do RDO
+    const payload = rdoClientes.length ? { ...campos, rdo_cliente_id: rdoCliente ? rdoCliente.id : null } : campos;
+    if (rdoCliente && !campos.empresa.trim()) payload.empresa = rdoCliente.nome;
     try {
       if (editingContact) {
         const { error } = await supabase
           .from('contatos')
-          .update(formData)
+          .update(payload)
           .eq('id', editingContact.id);
 
         if (error) throw error;
       } else {
         const { error } = await supabase
           .from('contatos')
-          .insert([formData]);
+          .insert([payload]);
 
         if (error) throw error;
       }
@@ -737,6 +783,21 @@ export default function ContactsPage() {
               >
                 <BrushCleaning size={15} />
               </button>
+            </div>
+
+            <div onClick={(e) => e.stopPropagation()}>
+              <CustomSelect
+                label="Base:"
+                value={baseFilter}
+                options={BASE_OPTIONS}
+                isOpen={openDropdown === 'base'}
+                onToggle={() => setOpenDropdown((prev) => (prev === 'base' ? null : 'base'))}
+                onSelect={(value) => {
+                  setBaseFilter(value as BaseFiltro);
+                  setCurrentPage(1);
+                  setOpenDropdown(null);
+                }}
+              />
             </div>
 
             <div onClick={(e) => e.stopPropagation()}>
@@ -857,7 +918,14 @@ export default function ContactsPage() {
                       <td className="contacts-light-phone px-4 py-0.5 text-xs text-slate-300">{contact.phone || '-'}</td>
                       <td className="px-4 py-0.5 text-xs text-slate-300">{contact.cellphone || '-'}</td>
                       <td className="px-4 py-0.5 text-xs text-slate-300">{contact.email || '-'}</td>
-                      <td className="px-4 py-0.5 text-xs text-slate-500">{contact.category === 'Parceiro' ? 'Diversos' : contact.category}</td>
+                      <td className="px-4 py-0.5 text-xs text-slate-500">
+                        {contact.category === 'Parceiro' ? 'Diversos' : contact.category}
+                        {contact.rdoClienteId && !contact.virtual && (
+                          <span className="ml-1.5 rounded bg-[#d4ff3f]/10 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-[#d4ff3f]" title="Solicitante de um Cliente do RDO">
+                            RDO
+                          </span>
+                        )}
+                      </td>
                       <td className="px-4 py-0.5 text-xs text-slate-500 max-w-[220px]">
                         <p className="truncate">{contact.info || '-'}</p>
                       </td>
@@ -919,6 +987,11 @@ export default function ContactsPage() {
                         </div>
                       </td>
                       <td className="px-4 py-1.5 text-right">
+                        {contact.virtual ? (
+                          <span className="text-[9px] font-black uppercase tracking-widest text-slate-600" title="Edite em RDO › Cadastros › Clientes do RDO">
+                            Cadastro do RDO
+                          </span>
+                        ) : (
                         <div className="flex items-center justify-end gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
                           <button 
                             onClick={() => handleOpenModal(contact)}
@@ -935,6 +1008,7 @@ export default function ContactsPage() {
                             <Trash2 size={16} />
                           </button>
                         </div>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -1153,6 +1227,23 @@ export default function ContactsPage() {
                       ))}
                     </select>
                   </div>
+                  {rdoClientes.length > 0 && (
+                    <div className="col-span-1">
+                      <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">Solicitante de cliente do RDO</label>
+                      <select
+                        value={formData.rdo_cliente_id}
+                        onChange={(e) => setFormData({ ...formData, rdo_cliente_id: e.target.value })}
+                        className="w-full bg-[#0a0a0a] border border-slate-800 rounded-xl px-4 py-2.5 text-sm text-white outline-none focus:ring-2 focus:ring-[#d4ff3f]/50 transition-all"
+                      >
+                        <option value="">Não (só agenda telefônica)</option>
+                        {rdoClientes
+                          .filter((c) => c.ativo || c.id === formData.rdo_cliente_id)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>{c.nome}</option>
+                          ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="col-span-1">
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">Número de Telefone</label>
                     <input 

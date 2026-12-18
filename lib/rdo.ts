@@ -163,7 +163,50 @@ export interface ContatoCliente {
   celular: string | null;
   setor: string | null;
   usuario_id: string | null;
+  rdo_cliente_id: string | null;
 }
+
+/** Cliente do RDO (cadastro próprio, separado da base de Contatos). */
+export interface ClienteRdo {
+  id: string;
+  nome: string;
+  cnpj: string | null;
+  telefone: string | null;
+  endereco: string | null;
+  observacoes: string | null;
+  ativo: boolean;
+}
+
+export const CONTATO_RDO_COLS = 'id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id, rdo_cliente_id';
+
+export async function carregarClientesRdo(): Promise<ClienteRdo[]> {
+  const { data, error } = await supabase.from('rdo_clientes').select('*').order('nome');
+  if (error) throw error;
+  return (data as ClienteRdo[]) || [];
+}
+
+/** Garante que os clientes existam no cadastro do RDO (ignora os que já existem). */
+export async function garantirClientesRdo(nomes: string[]) {
+  const unicos = Array.from(new Map(nomes.map((n) => maiusc(n).trim()).filter(Boolean).map((n) => [n.normalize('NFD').replace(/[\u0300-\u036f]/g, ''), n])).values());
+  if (!unicos.length) return;
+  const { error } = await supabase.from('rdo_clientes').upsert(unicos.map((nome) => ({ nome })), { onConflict: 'chave', ignoreDuplicates: true });
+  if (error) throw error;
+}
+
+/** Renomeia o cliente e acompanha o nome da empresa nos solicitantes ligados a ele. */
+export async function renomearClienteRdo(id: string, nome: string) {
+  const novo = maiusc(nome).trim();
+  const { error } = await supabase.from('rdo_clientes').update({ nome: novo, updated_at: new Date().toISOString() }).eq('id', id);
+  if (error) throw error;
+  const { error: e2 } = await supabase.from('contatos').update({ empresa: novo }).eq('rdo_cliente_id', id);
+  if (e2) throw e2;
+  return novo;
+}
+
+export const erroClienteDuplicado = (err: unknown) =>
+  /rdo_clientes_chave_uk|duplicate key/i.test(err && typeof err === 'object' && 'message' in err ? String((err as { message: unknown }).message) : '')
+    ? 'Já existe um cliente do RDO com esse nome.'
+    : null;
 
 export interface InsumoRdo {
   id: string;

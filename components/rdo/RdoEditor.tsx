@@ -25,6 +25,11 @@ import {
 import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import {
+  CONTATO_RDO_COLS,
+  ClienteRdo,
+  carregarClientesRdo,
+  erroClienteDuplicado,
+  renomearClienteRdo,
   ContatoCliente,
   FUNCOES_PADRAO,
   acharInsumoFuncao,
@@ -149,6 +154,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   const [valoresHH, setValoresHH] = useState<ValorHH[]>([]);
   const [clima, setClima] = useState<OpcaoClima[]>([]);
   const [contatos, setContatos] = useState<ContatoCliente[]>([]);
+  const [clientesRdo, setClientesRdo] = useState<ClienteRdo[]>([]);
   const [maoDeObra, setMaoDeObra] = useState<InsumoRdo[]>([]);
   const [locais, setLocais] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -181,13 +187,14 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   };
 
   // ------------------------------------------------------------- carga
+  /** Clientes do RDO (cadastro próprio) e seus solicitantes (contatos ligados a eles). */
   const carregarContatos = useCallback(async () => {
-    const { data } = await supabase
-      .from('contatos')
-      .select('id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id')
-      .order('empresa')
-      .order('nome');
-    setContatos(((data as ContatoCliente[]) || []).filter((c) => (c.empresa || '').trim()));
+    const [cli, { data }] = await Promise.all([
+      carregarClientesRdo().catch(() => [] as ClienteRdo[]),
+      supabase.from('contatos').select(CONTATO_RDO_COLS).not('rdo_cliente_id', 'is', null).order('nome'),
+    ]);
+    setClientesRdo(cli);
+    setContatos((data as ContatoCliente[]) || []);
   }, []);
 
   useEffect(() => {
@@ -252,22 +259,19 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   }, [form?.cliente_nome]);
 
   // ------------------------------------------------------------- derivados
-  /** Só empresas cadastradas em Contatos na categoria Cliente. */
-  const empresas = useMemo(() => {
-    const nomes = new Map<string, string>();
-    contatos.forEach((c) => {
-      if (!semAcento(c.categoria || '').includes('client')) return;
-      const nome = c.empresa.trim();
-      if (!nomes.has(semAcento(nome))) nomes.set(semAcento(nome), nome);
-    });
-    return Array.from(nomes.values())
-      .sort((a, b) => a.localeCompare(b))
-      .map((nome) => ({ nome, isCliente: true }));
-  }, [contatos]);
+  /** Só os clientes do cadastro do RDO (não usa a base de contatos telefônicos). */
+  const empresas = useMemo(
+    () => clientesRdo.filter((c) => c.ativo).map((c) => ({ nome: c.nome, isCliente: true })),
+    [clientesRdo]
+  );
+  const clienteAtual = useMemo(
+    () => (form?.cliente_nome ? clientesRdo.find((c) => semAcento(c.nome) === semAcento(form.cliente_nome)) || null : null),
+    [clientesRdo, form?.cliente_nome]
+  );
 
   const solicitantes = useMemo(
-    () => contatos.filter((c) => form && c.empresa.trim().toLowerCase() === form.cliente_nome.trim().toLowerCase()),
-    [contatos, form]
+    () => (clienteAtual ? contatos.filter((c) => c.rdo_cliente_id === clienteAtual.id) : []),
+    [contatos, clienteAtual]
   );
   const solicitante = contatos.find((c) => c.id === form?.solicitante_id) || null;
 
@@ -363,17 +367,20 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     if (!novoContato) return;
     const empresa = novoContato.empresa.trim();
     const nome = novoContato.nome.trim();
-    if (!empresa || (novoContato.modo !== 'editar_cliente' && !nome)) return;
+    const exigeNome = novoContato.modo === 'solicitante' || novoContato.modo === 'editar_solicitante';
+    if (!empresa || (exigeNome && !nome)) return;
     setBusy('contato');
     try {
       if (novoContato.modo === 'editar_cliente') {
-        // Renomeia a empresa em todos os contatos (solicitantes) dela
-        const antigo = novoContato.empresaOriginal || '';
-        if (antigo && antigo !== empresa) {
-          const ids = contatos.filter((c) => semAcento(c.empresa) === semAcento(antigo)).map((c) => c.id);
-          const { error } = await supabase.from('contatos').update({ empresa }).in('id', ids);
+        const atual = clientesRdo.find((c) => semAcento(c.nome) === semAcento(novoContato.empresaOriginal || ''));
+        if (atual) {
+          const novo = await renomearClienteRdo(atual.id, empresa);
+          if (form && semAcento(form.cliente_nome) === semAcento(atual.nome) && editable) set({ cliente_nome: novo });
+        } else {
+          // RDO antigo com cliente fora do cadastro: cadastra com o nome informado
+          const { error } = await supabase.from('rdo_clientes').insert({ nome: empresa });
           if (error) throw error;
-          if (form && semAcento(form.cliente_nome) === semAcento(antigo) && editable) set({ cliente_nome: empresa });
+          if (form && editable) set({ cliente_nome: empresa });
         }
         await carregarContatos();
         notify('ok', 'Cliente atualizado. RDOs já emitidos mantêm o nome antigo.');
@@ -387,28 +394,48 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         if (form?.solicitante_id === novoContato.id && editable) set({ solicitante_nome: nome });
         notify('ok', 'Solicitante atualizado.');
       } else {
-        const { data, error } = await supabase
-          .from('contatos')
-          .insert({
-            // Contatos não aceita campos nulos: vão como texto vazio, igual à tela de Contatos
-            empresa,
-            nome,
-            email: novoContato.email.trim(),
-            telefone: '',
-            celular: novoContato.celular.trim(),
-            notas: '',
-            categoria: 'Cliente',
-          })
-          .select('id, nome, empresa, categoria, email, telefone, celular, setor, usuario_id')
-          .single();
-        if (error) throw error;
+        // Cliente do RDO: usa o existente ou cadastra um novo
+        let cliente = clientesRdo.find((c) => semAcento(c.nome) === semAcento(empresa)) || null;
+        if (!cliente) {
+          const { data, error } = await supabase.from('rdo_clientes').insert({ nome: empresa }).select('*').single();
+          if (error) throw error;
+          cliente = data as ClienteRdo;
+        }
+        let solic: ContatoCliente | null = null;
+        if (nome) {
+          const { data, error } = await supabase
+            .from('contatos')
+            .insert({
+              // Contatos não aceita campos nulos: vão como texto vazio, igual à tela de Contatos
+              empresa: cliente.nome,
+              nome,
+              email: novoContato.email.trim(),
+              telefone: '',
+              celular: novoContato.celular.trim(),
+              notas: '',
+              categoria: 'Cliente',
+              rdo_cliente_id: cliente.id,
+            })
+            .select(CONTATO_RDO_COLS)
+            .single();
+          if (error) throw error;
+          solic = data as ContatoCliente;
+        }
         await carregarContatos();
-        const c = data as ContatoCliente;
-        set({ cliente_nome: c.empresa, solicitante_id: c.id, solicitante_nome: c.nome });
+        const mudouCliente = !form || semAcento(form.cliente_nome) !== semAcento(cliente.nome);
+        set({
+          cliente_nome: cliente.nome,
+          ...(solic
+            ? { solicitante_id: solic.id, solicitante_nome: solic.nome, setor: solic.setor || '' }
+            : mudouCliente
+              ? { solicitante_id: null, solicitante_nome: '', setor: '' }
+              : {}),
+          ...(mudouCliente && form ? { equipe: reprecificar(form.equipe, cliente.nome, form.data, form.feriado) } : {}),
+        });
       }
       setNovoContato(null);
     } catch (err) {
-      notify('error', errMsg(err, 'Erro ao salvar o contato.'));
+      notify('error', erroClienteDuplicado(err) || errMsg(err, 'Erro ao salvar o contato.'));
     } finally {
       setBusy(null);
     }
@@ -1399,7 +1426,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             {novoContato.modo !== 'editar_cliente' && (
               <>
                 <div>
-                  <label className={lbl}>Nome do solicitante</label>
+                  <label className={lbl}>Nome do solicitante{novoContato.modo === 'cliente' ? ' (opcional)' : ''}</label>
                   <input value={novoContato.nome} onChange={(e) => setNovoContato({ ...novoContato, nome: maiusc(e.target.value) })} className={inp} />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
@@ -1422,16 +1449,20 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
             )}
             <p className="text-[10px] text-slate-500">
               {novoContato.modo === 'editar_cliente'
-                ? 'O novo nome vale para todos os solicitantes desta empresa em Contatos. RDOs já emitidos mantêm o nome antigo.'
+                ? 'Altera o cadastro de Clientes do RDO e o nome da empresa nos solicitantes dele. RDOs já emitidos mantêm o nome antigo.'
                 : novoContato.modo === 'editar_solicitante'
                   ? 'Altera o cadastro em Contatos. O setor é preenchido no próprio RDO.'
-                  : 'Fica salvo em Contatos, na categoria Cliente. O setor é preenchido no próprio RDO.'}
+                  : novoContato.modo === 'cliente'
+                    ? 'O cliente vai para o cadastro de Clientes do RDO (separado da agenda). O solicitante também aparece em Contatos, no filtro "Clientes do RDO".'
+                    : 'O solicitante aparece em Contatos, no filtro "Clientes do RDO". O setor é preenchido no próprio RDO.'}
             </p>
             <div className="flex justify-end">
               <button
                 onClick={salvarContato}
                 disabled={
-                  busy === 'contato' || !novoContato.empresa.trim() || (novoContato.modo !== 'editar_cliente' && !novoContato.nome.trim())
+                  busy === 'contato' ||
+                  !novoContato.empresa.trim() ||
+                  ((novoContato.modo === 'solicitante' || novoContato.modo === 'editar_solicitante') && !novoContato.nome.trim())
                 }
                 className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
               >

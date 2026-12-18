@@ -15,6 +15,7 @@ import {
   carregarValoresHH,
   chaveNome,
   maiusc,
+  garantirClientesRdo,
 } from '@/lib/rdo';
 import { ImportacaoValores, lerPlanilhaValores } from '@/lib/rdo-valores-import';
 import { NumInputBR } from '@/components/rdo/BrInputs';
@@ -54,18 +55,14 @@ export default function TabelaValoresPage() {
         supabase.from('rdo_valores_locacao').select('*').order('categoria').order('nome'),
         supabase.from('rdo_valores_insumos').select('*').order('nome'),
         carregarConfig(),
-        supabase.from('contatos').select('empresa, categoria'),
+        supabase.from('rdo_clientes').select('nome, ativo').order('nome'),
       ]);
       if (l.error) throw l.error;
       setHh(h);
       setLocacao(((l.data as ValorLocacao[]) || []).map((x) => ({ ...x, valor_dia: Number(x.valor_dia), valor_quinzena: x.valor_quinzena === null ? null : Number(x.valor_quinzena), valor_mes: x.valor_mes === null ? null : Number(x.valor_mes) })));
       setInsumos(((i.data as ValorInsumo[]) || []).map((x) => ({ ...x, valor: Number(x.valor) })));
       setConfig(cfg);
-      const nomes = new Map<string, string>();
-      ((cts.data as { empresa: string; categoria: string }[]) || []).forEach((c) => {
-        if ((c.categoria || '').toLowerCase().includes('client') && c.empresa?.trim()) nomes.set(chaveNome(c.empresa), c.empresa.trim());
-      });
-      setClientesContatos(Array.from(nomes.values()).sort());
+      setClientesContatos(((cts.data as { nome: string; ativo: boolean }[]) || []).filter((c) => c.ativo).map((c) => c.nome));
     } catch (err) {
       notify('err', `${errMsg(err, 'Erro ao carregar.')} A migração 20261217150000_rdo_tabela_valores.sql foi aplicada no Supabase?`);
     } finally {
@@ -183,6 +180,7 @@ export default function TabelaValoresPage() {
     try {
       const agora = new Date().toISOString();
       if (previa.hh.length) {
+        await garantirClientesRdo(previa.hh.map((h) => h.cliente_nome));
         const { error } = await supabase
           .from('rdo_valores_hh')
           .upsert(previa.hh.map((h) => ({ ...h, updated_at: agora })), { onConflict: 'cliente_chave,funcao' });
@@ -312,7 +310,7 @@ export default function TabelaValoresPage() {
             <div className="mt-4 flex flex-wrap items-end gap-2">
               <div className="min-w-[260px]">
                 <label className="mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500">Incluir cliente na tabela</label>
-                <input list="clientes-contatos" value={novoCliente} onChange={(e) => setNovoCliente(maiusc(e.target.value))} className={inp} placeholder="Nome do cliente (como em Contatos)" />
+                <input list="clientes-contatos" value={novoCliente} onChange={(e) => setNovoCliente(maiusc(e.target.value))} className={inp} placeholder="Nome do cliente do RDO" />
                 <datalist id="clientes-contatos">
                   {clientesContatos.map((c) => (
                     <option key={c} value={c} />
@@ -320,9 +318,15 @@ export default function TabelaValoresPage() {
                 </datalist>
               </div>
               <button
-                onClick={() => {
+                onClick={async () => {
                   const n = novoCliente.trim();
                   if (!n) return;
+                  try {
+                    await garantirClientesRdo([n]);
+                  } catch (err) {
+                    notify('err', errMsg(err, 'Erro ao cadastrar o cliente.'));
+                    return;
+                  }
                   setClientesNovos((c) => [...c, n]);
                   setNovoCliente('');
                 }}
@@ -331,7 +335,7 @@ export default function TabelaValoresPage() {
                 <Plus size={12} /> Incluir
               </button>
               <p className="text-[10px] text-slate-500">
-                O nome do cliente precisa ser igual ao da empresa em Contatos (maiúsculas e acentos não importam). Abaixo de cada valor: hora extra · fim de semana/feriado.
+                A lista vem do cadastro de Clientes do RDO; um nome novo é cadastrado lá automaticamente. Abaixo de cada valor: hora extra · fim de semana/feriado.
               </p>
             </div>
           </section>

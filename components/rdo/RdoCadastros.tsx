@@ -4,12 +4,13 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import { NumInputBR } from '@/components/rdo/BrInputs';
+import ClientesRdoCadastro from '@/components/rdo/ClientesRdoCadastro';
 import { supabase } from '@/lib/supabase';
 import { CLIMA_ICONES, OpcaoClima, RdoConfig, carregarConfig, carregarOpcoesClima, maiusc } from '@/lib/rdo';
 
 const inp = 'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none';
 
-/** Cadastros do RDO: opções de clima, taxa administrativa e responsável da construtora. */
+/** Cadastros do RDO: clientes, opções de clima, taxa administrativa e responsável da construtora. */
 export default function RdoCadastros({ onClose }: { onClose: () => void }) {
   const [opcoes, setOpcoes] = useState<OpcaoClima[]>([]);
   const [config, setConfig] = useState<RdoConfig | null>(null);
@@ -67,6 +68,8 @@ export default function RdoCadastros({ onClose }: { onClose: () => void }) {
             <X size={18} />
           </button>
         </div>
+
+        <ClientesRdoCadastro />
 
         {config && (
           <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-800 p-4 sm:grid-cols-3">
