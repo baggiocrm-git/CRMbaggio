@@ -8,6 +8,7 @@ import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import { RDO_STATUS_LABEL, RDO_STATUS_STYLE, Rdo, RdoStatus, diaDaSemana, formatData, normalizarRdo, podeAssinarComoResponsavel } from '@/lib/rdo';
 import RdoCadastros from '@/components/rdo/RdoCadastros';
+import { getRoleFromUser, isRdoOnlyRole } from '@/lib/navigation';
 
 const mesAtual = () => new Date().toISOString().slice(0, 7);
 
@@ -19,6 +20,13 @@ export default function RdoListPage() {
   const [cliente, setCliente] = useState('');
   const [status, setStatus] = useState<'' | RdoStatus>('');
   const [cadastros, setCadastros] = useState(false);
+  // Técnico de campo (perfil Engenharia RDO): só o RDO diário
+  const [tecnico, setTecnico] = useState(true);
+  useEffect(() => {
+    supabase.auth.getUser().then(({ data }: { data: { user: Parameters<typeof getRoleFromUser>[0] } }) =>
+      setTecnico(isRdoOnlyRole(getRoleFromUser(data.user)))
+    );
+  }, []);
   const [erro, setErro] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -59,15 +67,19 @@ export default function RdoListPage() {
             <p className="text-[10px] font-black uppercase tracking-widest text-slate-500">Relatórios diários por cliente, homem-hora e assinatura online</p>
           </div>
           <div className="ml-auto flex flex-wrap gap-2">
-            <button onClick={() => setCadastros(true)} className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
-              <Settings2 size={14} /> Cadastros
-            </button>
-            <Link href="/rdo/valores" className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
-              <Table2 size={14} /> Tabela de valores
-            </Link>
-            <Link href="/rdo/fechamentos" className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
-              <CalendarCheck size={14} /> Fechamento mensal
-            </Link>
+            {!tecnico && (
+              <>
+                <button onClick={() => setCadastros(true)} className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
+                  <Settings2 size={14} /> Cadastros
+                </button>
+                <Link href="/rdo/valores" className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
+                  <Table2 size={14} /> Tabela de valores
+                </Link>
+                <Link href="/rdo/fechamentos" className="flex items-center gap-2 rounded-2xl border border-slate-800 px-4 py-3 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white">
+                  <CalendarCheck size={14} /> Fechamento mensal
+                </Link>
+              </>
+            )}
             <Link href="/rdo/novo" className="flex items-center gap-2 rounded-2xl bg-[#d4ff3f] px-5 py-3 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] hover:bg-[#c4ef2f]">
               <Plus size={14} /> Novo RDO
             </Link>

@@ -2,7 +2,7 @@ export const AUXILIAR_ADMIN_NIVEL_1 = 'Auxiliar Administrativo Nível 1';
 export const AUXILIAR_ADMIN_NIVEL_2 = 'Auxiliar Administrativo Nível 2';
 export const ADMINISTRATIVO_FINANCEIRO_1 = 'Administrativo Financeiro 1';
 export const ADMINISTRATIVO_FINANCEIRO_2 = 'Administrativo Financeiro 2';
-/** Perfil que só acessa o RDO de engenharia (RDO diário, fechamento mensal e tabela de valores). */
+/** Perfil de técnico de campo: só o RDO Diário (sem fechamento mensal, tabela de valores e cadastros). */
 export const ENGENHARIA_RDO = 'Engenharia RDO';
 
 export type InternalRole =
@@ -221,6 +221,7 @@ const AUX_2_PREFIXES = [
 ];
 
 const RDO_ONLY_PREFIXES = ['/dashboard', '/rdo'];
+const RDO_ONLY_BLOQUEADOS = ['/rdo/fechamentos', '/rdo/valores'];
 
 const FINANCIAL_LEVEL_1_PREFIXES = [
   '/finances/receivables',
@@ -246,7 +247,7 @@ export function canAccessPathForRole(role: InternalRole, pathname: string | null
     return matchesPrefix(pathname, AUX_1_PREFIXES);
   }
   if (isAuxAdminLevel2Role(role)) return matchesPrefix(pathname, AUX_2_PREFIXES);
-  if (isRdoOnlyRole(role)) return matchesPrefix(pathname, RDO_ONLY_PREFIXES);
+  if (isRdoOnlyRole(role)) return matchesPrefix(pathname, RDO_ONLY_PREFIXES) && !matchesPrefix(pathname, RDO_ONLY_BLOQUEADOS);
   if (isFinancialAdminLevel1Role(role)) return matchesPrefix(pathname, FINANCIAL_LEVEL_1_PREFIXES);
   if (isFinancialAdminLevel2Role(role)) return matchesPrefix(pathname, FINANCIAL_LEVEL_2_PREFIXES);
 
