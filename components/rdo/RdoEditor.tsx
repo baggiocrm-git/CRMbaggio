@@ -1090,7 +1090,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                       )}
                     </td>
                     <td className="px-1 py-1">
-                      <NumInputBR disabled={!editable} casas={0} value={e.quantidade} onChange={(v) => updEquipe(i, { quantidade: v })} className={`${inp} text-center`} />
+                      <NumInputBR disabled={!editable} casas={0} setas={{ passo: 1, min: 0 }} value={e.quantidade} onChange={(v) => updEquipe(i, { quantidade: v })} className={`${inp} text-center`} />
                     </td>
                     <td className="px-1 py-1">
                       <NumInputBR disabled={!editable} value={e.horas} onChange={(v) => updEquipe(i, { horas: v })} className={`${inp} text-center`} />
@@ -1114,7 +1114,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                     <td className="px-1 py-1 text-right font-bold">{equipeTotalHoras(e).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}</td>
                     <td className="px-1 py-1 text-right">
                       {e.origem_valor === 'manual' || !e.valor_unit ? (
-                        <NumInputBR disabled={!editable} value={e.valor_unit} onChange={(v) => updEquipe(i, { valor_unit: v, origem_valor: 'manual' })} className={`${inp} text-right`} />
+                        <NumInputBR disabled={!editable} setas={{ passo: 1, min: 0 }} value={e.valor_unit} onChange={(v) => updEquipe(i, { valor_unit: v, origem_valor: 'manual' })} className={`${inp} text-right`} />
                       ) : (
                         <span className="text-slate-300">{formatCurrency(e.valor_unit)}</span>
                       )}
@@ -1309,7 +1309,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                       )}
                     </td>
                     <td className="px-1 py-1">
-                      <NumInputBR disabled={!editable} value={m.quantidade} onChange={(v) => updMaterial(i, { quantidade: v })} className={`${inp} text-center`} />
+                      <NumInputBR disabled={!editable} setas={{ passo: 1, min: 0 }} value={m.quantidade} onChange={(v) => updMaterial(i, { quantidade: v })} className={`${inp} text-center`} />
                     </td>
                     <td className="px-1 py-1">
                       <input disabled={!editable} value={m.unidade} onChange={(e) => updMaterial(i, { unidade: maiusc(e.target.value) })} className={`${inp} text-center`} />

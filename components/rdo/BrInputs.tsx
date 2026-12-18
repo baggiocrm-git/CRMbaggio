@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Calendar } from 'lucide-react';
+import { Calendar, ChevronUp, ChevronDown } from 'lucide-react';
 
 /*
  * Campos de data e hora no padrão brasileiro, independentes do idioma do navegador.
@@ -194,6 +194,7 @@ export function NumInputBR({
   className,
   casas = 2,
   placeholder,
+  setas,
 }: {
   value: number | null | undefined;
   onChange: (v: number) => void;
@@ -201,6 +202,8 @@ export function NumInputBR({
   className?: string;
   casas?: number;
   placeholder?: string;
+  /** Mostra as setas ▲▼ (e aceita as teclas ↑/↓) somando/subtraindo `passo`. */
+  setas?: { passo: number; min?: number };
 }) {
   const [texto, setTexto] = useState(numParaTexto(value, casas));
   const editando = useRef(false);
@@ -209,7 +212,17 @@ export function NumInputBR({
     if (!editando.current) setTexto(numParaTexto(value, casas));
   }, [value, casas]);
 
-  return (
+  const passar = (direcao: 1 | -1) => {
+    if (!setas || disabled) return;
+    const atual = Number(value) || 0;
+    const fator = 10 ** casas;
+    let novo = Math.round((atual + direcao * setas.passo) * fator) / fator;
+    if (setas.min !== undefined && novo < setas.min) novo = setas.min;
+    onChange(novo);
+    setTexto(numParaTexto(novo, casas));
+  };
+
+  const campo = (
     <input
       disabled={disabled}
       inputMode="decimal"
@@ -232,7 +245,30 @@ export function NumInputBR({
         editando.current = false;
         setTexto(numParaTexto(value, casas));
       }}
-      className={`${className || ''} tabular-nums`}
+      onKeyDown={(e) => {
+        if (!setas) return;
+        if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+          e.preventDefault();
+          passar(e.key === 'ArrowUp' ? 1 : -1);
+        }
+      }}
+      className={`${className || ''} tabular-nums ${setas ? '!pr-7' : ''}`}
     />
+  );
+
+  if (!setas) return campo;
+  const seta = 'flex h-1/2 w-6 items-center justify-center text-slate-500 hover:text-[#d4ff3f] disabled:opacity-30';
+  return (
+    <div className="relative w-full">
+      {campo}
+      <div className="absolute inset-y-0 right-0.5 flex flex-col py-0.5">
+        <button type="button" tabIndex={-1} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => passar(1)} className={seta} aria-label="Aumentar">
+          <ChevronUp size={13} />
+        </button>
+        <button type="button" tabIndex={-1} disabled={disabled} onMouseDown={(e) => e.preventDefault()} onClick={() => passar(-1)} className={seta} aria-label="Diminuir">
+          <ChevronDown size={13} />
+        </button>
+      </div>
+    </div>
   );
 }
