@@ -77,6 +77,7 @@ import {
 import SignaturePad from '@/components/rdo/SignaturePad';
 import ClientAccess from '@/components/rdo/ClientAccess';
 import SearchSelect from '@/components/rdo/SearchSelect';
+import FloatingPanel from '@/components/rdo/FloatingPanel';
 import { DateInputBR, NumInputBR, TimeInput24 } from '@/components/rdo/BrInputs';
 import EnviarEmailModal, { EmailDraft } from '@/components/rdo/EnviarEmailModal';
 
@@ -180,6 +181,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   type ResultadoBusca = { id: string; descricao: string; unidade: string; valor: number; origem: 'locacao' | 'valores' | 'tcpo' };
   const [busca, setBusca] = useState<{ index: number; termo: string; results: ResultadoBusca[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const buscaAnchorRef = useRef<HTMLInputElement>(null);
   const [uploading, setUploading] = useState(false);
   const [emailDraft, setEmailDraft] = useState<EmailDraft | null>(null);
 
@@ -1235,6 +1237,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                     </td>
                     <td className="relative py-1 pr-2">
                       <input
+                        ref={busca?.index === i ? buscaAnchorRef : undefined}
                         disabled={!editable}
                         value={m.descricao}
                         onChange={(e) => {
@@ -1255,7 +1258,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                         />
                       )}
                       {busca?.index === i && busca.results.length > 0 && (
-                        <div className="absolute left-0 right-2 top-full z-30 overflow-hidden rounded-xl border border-slate-700 bg-[#1a1a1a] shadow-2xl">
+                        <FloatingPanel anchorRef={buscaAnchorRef} minWidth={460} maxHeight={320}>
                           {busca.results.map((r) => (
                             <button
                               key={`${r.origem}-${r.id}`}
@@ -1285,7 +1288,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                               </span>
                             </button>
                           ))}
-                        </div>
+                        </FloatingPanel>
                       )}
                     </td>
                     <td className="px-1 py-1">

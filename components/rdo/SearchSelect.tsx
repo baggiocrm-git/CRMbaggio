@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Plus, X } from 'lucide-react';
+import FloatingPanel from '@/components/rdo/FloatingPanel';
 
 export interface SearchOption {
   value: string;
@@ -67,7 +68,8 @@ export default function SearchSelect({
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+      const alvo = e.target as Node;
+      if (boxRef.current && !boxRef.current.contains(alvo) && !listRef.current?.contains(alvo)) {
         setOpen(false);
         setQuery('');
       }
@@ -166,7 +168,7 @@ export default function SearchSelect({
       </div>
 
       {open && !disabled && (
-        <div ref={listRef} className="absolute left-0 right-0 top-full z-40 mt-1 max-h-72 overflow-y-auto rounded-xl border border-slate-700 bg-[#1a1a1a] shadow-2xl">
+        <FloatingPanel anchorRef={inputRef} panelRef={listRef}>
           {filtered.length === 0 && (
             <p className="px-3 py-2 text-xs text-slate-500">Nenhum cadastro encontrado para &quot;{query}&quot;.</p>
           )}
@@ -200,7 +202,7 @@ export default function SearchSelect({
               <Plus size={13} /> {createLabel ? createLabel(query.trim()) : 'Cadastrar novo'}
             </button>
           )}
-        </div>
+        </FloatingPanel>
       )}
     </div>
   );
