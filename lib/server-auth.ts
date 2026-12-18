@@ -11,6 +11,7 @@ export type AppRole =
   | 'Auxiliar Administrativo Nível 2'
   | 'Administrativo Financeiro 1'
   | 'Administrativo Financeiro 2'
+  | 'Engenharia RDO'
   | 'Administrador Master'
   | 'Administrador Financeiro';
 

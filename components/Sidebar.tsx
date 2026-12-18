@@ -6,7 +6,7 @@ import { usePathname } from 'next/navigation';
 import Image from 'next/image';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/lib/supabase';
-import { getFinanceEntryPathForRole, getRoleFromUser, isAdminRole, isAuxAdminLevel1Role, isAuxAdminLevel2Role, isFinancialAdminLevel1Role, isFinancialAdminLevel2Role } from '@/lib/navigation';
+import { getFinanceEntryPathForRole, getRoleFromUser, isAdminRole, isAuxAdminLevel1Role, isAuxAdminLevel2Role, isFinancialAdminLevel1Role, isFinancialAdminLevel2Role, isRdoOnlyRole } from '@/lib/navigation';
 import type { User } from '@supabase/supabase-js';
 import { 
   LayoutDashboard, 
@@ -133,11 +133,18 @@ export default function Sidebar({ user: propUser, isMobileOpen = false, onClose 
   const isAuxAdminLevel2 = isAuxAdminLevel2Role(userRole);
   const isFinancialAdminLevel1 = isFinancialAdminLevel1Role(userRole);
   const isFinancialAdminLevel2 = isFinancialAdminLevel2Role(userRole);
+  const isRdoOnly = isRdoOnlyRole(userRole);
   const userName = user?.user_metadata?.full_name || user?.user_metadata?.name || user?.email?.split('@')[0] || 'Usuário';
   const userInitials = userName.split(' ').map((n: string) => n[0]).join('').substring(0, 2).toUpperCase();
   const financeEntryHref = isAdmin ? '/finances' : getFinanceEntryPathForRole(userRole);
 
   const filteredNavItems = navItems.map(group => {
+    if (isRdoOnly) {
+      if (group.group === 'PRINCIPAL') return { ...group, items: group.items.filter((item) => item.href === '/dashboard') };
+      if (group.group === 'ENGENHARIA') return { ...group, items: group.items.filter((item) => item.href.startsWith('/rdo')) };
+      return { ...group, items: [] };
+    }
+
     if (isAuxAdminLevel2) {
       if (group.group === 'PRINCIPAL' || group.group === 'OUTROS') {
         return { ...group };
@@ -279,6 +286,7 @@ export default function Sidebar({ user: propUser, isMobileOpen = false, onClose 
           ))}
 
           <div className="border-t border-white/10 pt-4">
+            {!isRdoOnly && (
             <Link
               href="/settings"
               onClick={onClose}
@@ -304,6 +312,7 @@ export default function Sidebar({ user: propUser, isMobileOpen = false, onClose 
               </div>
               {pathname === '/settings' && <div className="size-1.5 rounded-full bg-[#d4ff3f]" />}
             </Link>
+            )}
 
             <Link
               href="/trocar-senha"

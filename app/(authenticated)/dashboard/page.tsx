@@ -27,6 +27,7 @@ import { cn } from '@/lib/utils';
 import {
   HUB_MODULES,
   canAccessPathForRole,
+  isRdoOnlyRole,
   getFinanceEntryPathForRole,
   getRoleFromUser,
   isAdminRole,
@@ -222,6 +223,9 @@ export default function DashboardPage() {
 
   const getModuleHref = (moduleId: string) => {
     if (!authResolved) return '#';
+
+    // Perfil só de RDO: o módulo Engenharia abre direto no RDO
+    if (moduleId === 'engenharia' && isRdoOnlyRole(userRole)) return '/rdo';
 
     if (moduleId !== 'financeiro') {
       return HUB_MODULES.find((module) => module.id === moduleId)?.href || '/dashboard';

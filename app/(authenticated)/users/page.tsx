@@ -73,7 +73,8 @@ type ManagedRole =
   | 'Auxiliar Administrativo Nível 1'
   | 'Auxiliar Administrativo Nível 2'
   | 'Administrativo Financeiro 1'
-  | 'Administrativo Financeiro 2';
+  | 'Administrativo Financeiro 2'
+  | 'Engenharia RDO';
 
 export default function UsersManagementPage() {
   const { pedirCodigo, janela: janela2FA } = useConfirmacao2FA();
@@ -491,7 +492,7 @@ export default function UsersManagementPage() {
                   <div>
                     <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">Privilégios</label>
                     <div className="grid grid-cols-2 gap-2">
-                      {(['Usuário', 'Administrador', 'Cliente', 'Auxiliar Administrativo Nível 1', 'Auxiliar Administrativo Nível 2', 'Administrativo Financeiro 1', 'Administrativo Financeiro 2'] as const).map((r) => (
+                      {(['Usuário', 'Administrador', 'Cliente', 'Engenharia RDO', 'Auxiliar Administrativo Nível 1', 'Auxiliar Administrativo Nível 2', 'Administrativo Financeiro 1', 'Administrativo Financeiro 2'] as const).map((r) => (
                         <button
                           key={r}
                           type="button"

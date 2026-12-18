@@ -2,6 +2,8 @@ export const AUXILIAR_ADMIN_NIVEL_1 = 'Auxiliar Administrativo Nível 1';
 export const AUXILIAR_ADMIN_NIVEL_2 = 'Auxiliar Administrativo Nível 2';
 export const ADMINISTRATIVO_FINANCEIRO_1 = 'Administrativo Financeiro 1';
 export const ADMINISTRATIVO_FINANCEIRO_2 = 'Administrativo Financeiro 2';
+/** Perfil que só acessa o RDO de engenharia (RDO diário, fechamento mensal e tabela de valores). */
+export const ENGENHARIA_RDO = 'Engenharia RDO';
 
 export type InternalRole =
   | 'Administrador'
@@ -12,6 +14,7 @@ export type InternalRole =
   | 'Usuário'
   | typeof AUXILIAR_ADMIN_NIVEL_1
   | typeof AUXILIAR_ADMIN_NIVEL_2
+  | typeof ENGENHARIA_RDO
   | 'Cliente'
   | string
   | null
@@ -51,6 +54,10 @@ export function isAuxAdminLevel1Role(role: InternalRole) {
 
 export function isAuxAdminLevel2Role(role: InternalRole) {
   return roleMatches(role, [AUXILIAR_ADMIN_NIVEL_2]);
+}
+
+export function isRdoOnlyRole(role: InternalRole) {
+  return roleMatches(role, [ENGENHARIA_RDO, 'Engenharia - RDO', 'RDO Engenharia', 'Usuário RDO']);
 }
 
 export function isFinancialAdminLevel1Role(role: InternalRole) {
@@ -213,6 +220,8 @@ const AUX_2_PREFIXES = [
   '/settings',
 ];
 
+const RDO_ONLY_PREFIXES = ['/dashboard', '/rdo'];
+
 const FINANCIAL_LEVEL_1_PREFIXES = [
   '/finances/receivables',
   '/finances/payables',
@@ -237,6 +246,7 @@ export function canAccessPathForRole(role: InternalRole, pathname: string | null
     return matchesPrefix(pathname, AUX_1_PREFIXES);
   }
   if (isAuxAdminLevel2Role(role)) return matchesPrefix(pathname, AUX_2_PREFIXES);
+  if (isRdoOnlyRole(role)) return matchesPrefix(pathname, RDO_ONLY_PREFIXES);
   if (isFinancialAdminLevel1Role(role)) return matchesPrefix(pathname, FINANCIAL_LEVEL_1_PREFIXES);
   if (isFinancialAdminLevel2Role(role)) return matchesPrefix(pathname, FINANCIAL_LEVEL_2_PREFIXES);
 
@@ -246,6 +256,7 @@ export function canAccessPathForRole(role: InternalRole, pathname: string | null
 export function getDefaultPathForRole(role: InternalRole) {
   if (roleMatches(role, ['Cliente'])) return '/login';
   if (isAuxAdminLevel1Role(role)) return '/dashboard';
+  if (isRdoOnlyRole(role)) return '/rdo';
   if (isFinancialAdminLevel1Role(role)) return '/finances/payables';
   if (isFinancialAdminLevel2Role(role)) return '/finances/invoices';
   return '/dashboard';
