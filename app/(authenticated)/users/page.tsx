@@ -21,6 +21,18 @@ import { motion, AnimatePresence } from 'motion/react';
 import { cn } from '@/lib/utils';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { CartaoAutenticador, useConfirmacao2FA } from '@/components/security/Autenticador2FA';
+import SenhaInput from '@/components/security/SenhaInput';
+
+/** Senha provisória fácil de ditar: sem letras/números parecidos (0/O, 1/l/I). */
+function gerarSenhaProvisoria() {
+  const letras = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ';
+  const numeros = '23456789';
+  const arr = new Uint32Array(10);
+  crypto.getRandomValues(arr);
+  const base = Array.from(arr.slice(0, 7), (n) => letras[n % letras.length]).join('');
+  const nums = Array.from(arr.slice(7), (n) => numeros[n % numeros.length]).join('');
+  return base + nums;
+}
 
 const MASTER_EMAIL = 'lucabaggio28@gmail.com';
 const ehMaster = (u?: { email?: string | null } | null) => (u?.email || '').toLowerCase().trim() === MASTER_EMAIL;
@@ -65,6 +77,25 @@ type ManagedRole =
 
 export default function UsersManagementPage() {
   const { pedirCodigo, janela: janela2FA } = useConfirmacao2FA();
+  const [senhaProv, setSenhaProv] = useState('');
+  const [busyProv, setBusyProv] = useState(false);
+  const [msgProv, setMsgProv] = useState<{ ok: boolean; t: string } | null>(null);
+
+  const definirSenhaProvisoria = async () => {
+    if (!editingUser || senhaProv.length < 8) return;
+    setBusyProv(true);
+    setMsgProv(null);
+    try {
+      const { ok, data } = await chamarAdminApi('/api/admin/set-temp-password', { id: editingUser.id, password: senhaProv }, pedirCodigo);
+      if (data.cancelado) return;
+      if (!ok) throw new Error(String(data.error || 'Erro ao definir a senha.'));
+      setMsgProv({ ok: true, t: `Senha provisória definida: ${senhaProv}. Passe para a pessoa; no próximo login ela vai criar uma senha nova.` });
+    } catch (err) {
+      setMsgProv({ ok: false, t: err instanceof Error ? err.message : 'Erro ao definir a senha.' });
+    } finally {
+      setBusyProv(false);
+    }
+  };
   const [users, setUsers] = useState<SupabaseUser[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -122,6 +153,8 @@ export default function UsersManagementPage() {
   }, [fetchUsers]);
 
   const handleOpenModal = (user?: SupabaseUser) => {
+    setSenhaProv('');
+    setMsgProv(null);
     if (user) {
       setEditingUser(user);
       setFormData({
@@ -401,18 +434,57 @@ export default function UsersManagementPage() {
                   {!editingUser && (
                     <div>
                       <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest mb-1.5">Senha</label>
-                      <div className="relative">
-                        <Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />
-                        <input 
-                          required
-                          type="password" 
-                          value={formData.password}
-                          onChange={(e) => setFormData({...formData, password: e.target.value})}
-                          className="w-full bg-[#0a0a0a] border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white outline-none focus:ring-2 focus:ring-[#d4ff3f]/50 transition-all"
-                          placeholder="â€¢â€¢â€¢â€¢â€¢â€¢â€¢â€¢"
-                          minLength={6}
-                        />
+                      <SenhaInput
+                        required
+                        minLength={6}
+                        value={formData.password}
+                        onChange={(v) => setFormData({ ...formData, password: v })}
+                        autoComplete="new-password"
+                        icon={<Lock className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" size={16} />}
+                        className="w-full bg-[#0a0a0a] border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white outline-none focus:ring-2 focus:ring-[#d4ff3f]/50 transition-all"
+                      />
+                    </div>
+                  )}
+
+                  {editingUser && (!ehMaster(editingUser) || ehMaster(currentUser)) && (
+                    <div className="rounded-xl border border-slate-800 bg-[#0f0f0f] p-3 space-y-2">
+                      <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest">Senha provisória (esqueceu a senha)</label>
+                      <div className="flex gap-2">
+                        <div className="flex-1">
+                          <SenhaInput
+                            value={senhaProv}
+                            onChange={(v) => {
+                              setSenhaProv(v);
+                              setMsgProv(null);
+                            }}
+                            placeholder="Mínimo 8 caracteres"
+                            autoComplete="new-password"
+                            className="w-full bg-[#0a0a0a] border border-slate-800 rounded-xl px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-[#d4ff3f]/50"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSenhaProv(gerarSenhaProvisoria());
+                            setMsgProv(null);
+                          }}
+                          className="px-3 rounded-xl border border-slate-700 text-[10px] font-black uppercase tracking-widest text-slate-300 hover:text-white"
+                        >
+                          Gerar
+                        </button>
                       </div>
+                      <button
+                        type="button"
+                        onClick={definirSenhaProvisoria}
+                        disabled={busyProv || senhaProv.length < 8}
+                        className="w-full flex items-center justify-center gap-2 rounded-xl bg-amber-400/90 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-40"
+                      >
+                        {busyProv ? <Loader2 size={14} className="animate-spin" /> : <Lock size={14} />} Definir senha provisória
+                      </button>
+                      <p className="text-[10px] text-slate-500">A senha atual deixa de valer na hora. No próximo login a pessoa é obrigada a criar uma senha nova.</p>
+                      {msgProv && (
+                        <p className={cn('text-[11px] font-bold select-all', msgProv.ok ? 'text-emerald-400' : 'text-rose-400')}>{msgProv.t}</p>
+                      )}
                     </div>
                   )}
 

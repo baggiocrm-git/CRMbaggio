@@ -15,6 +15,7 @@ import {
   Contact, 
   Settings, 
   LogOut,
+  KeyRound,
   TrendingUp,
   TrendingDown,
   FileText,
@@ -302,6 +303,16 @@ export default function Sidebar({ user: propUser, isMobileOpen = false, onClose 
                 <span className="text-xs font-bold">Configurações</span>
               </div>
               {pathname === '/settings' && <div className="size-1.5 rounded-full bg-[#d4ff3f]" />}
+            </Link>
+
+            <Link
+              href="/trocar-senha"
+              className="group mt-1 flex w-full items-center gap-3 rounded-2xl px-3 py-3 text-slate-400 transition-all hover:bg-white/[0.04] hover:text-white"
+            >
+              <span className="flex size-9 items-center justify-center rounded-xl border border-white/10 bg-white/[0.03] text-slate-500 transition-transform group-hover:scale-105 group-hover:text-white">
+                <KeyRound size={18} />
+              </span>
+              <span className="text-xs font-bold">Alterar minha senha</span>
             </Link>
 
             <button

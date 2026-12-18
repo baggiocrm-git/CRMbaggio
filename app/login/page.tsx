@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Image from 'next/image';
-import { Lock, User, ArrowRight, AlertCircle, Loader2 } from 'lucide-react';
+import { Lock, User, ArrowRight, AlertCircle, Loader2, CheckCircle2 } from 'lucide-react';
+import SenhaInput from '@/components/security/SenhaInput';
 import { supabase } from '@/lib/supabase';
 import { useRouter } from 'next/navigation';
 import { getDefaultPathForRole, getRoleFromUser } from '@/lib/navigation';
@@ -15,6 +16,32 @@ export default function LoginPage() {
   const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
+  const [enviandoRecuperacao, setEnviandoRecuperacao] = useState(false);
+
+  /** "Esqueci minha senha": manda o link para criar uma senha nova no e-mail digitado. */
+  const handleEsqueciSenha = async () => {
+    setError(null);
+    setInfo(null);
+    const alvo = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alvo)) {
+      setError('Digite seu e-mail no campo acima e clique de novo em "Esqueci minha senha".');
+      return;
+    }
+    setEnviandoRecuperacao(true);
+    try {
+      const { error: e } = await supabase.auth.resetPasswordForEmail(alvo, {
+        redirectTo: `${window.location.origin}/trocar-senha?modo=recuperar`,
+      });
+      if (e) throw e;
+      setInfo(`Se ${alvo} estiver cadastrado, você vai receber um e-mail com o link para criar uma nova senha. Confira também o spam.`);
+    } catch (err) {
+      const m = err instanceof Error ? err.message : '';
+      setError(/rate|seconds/i.test(m) ? 'Aguarde um minuto antes de pedir outro e-mail de recuperação.' : m || 'Não foi possível enviar o e-mail de recuperação.');
+    } finally {
+      setEnviandoRecuperacao(false);
+    }
+  };
   const [storageBlocked, setStorageBlocked] = useState(false);
   const [activeSessionEmail, setActiveSessionEmail] = useState<string | null>(null);
   const router = useRouter();
@@ -206,6 +233,12 @@ export default function LoginPage() {
       }
 
       console.log('Login Supabase bem-sucedido:', data.user?.id);
+
+      // Senha provisória: obriga a criar uma senha nova antes de entrar
+      if (data.user?.user_metadata?.must_change_password) {
+        router.push('/trocar-senha');
+        return;
+      }
       
       // Handle Remember Me
       if (rememberMe) {
@@ -378,6 +411,13 @@ export default function LoginPage() {
         )}
 
         <form onSubmit={handleLogin} className="space-y-6 relative z-10">
+          {info && (
+            <div className="bg-emerald-500/10 border border-emerald-500/20 rounded-2xl p-4 flex items-center gap-3 text-emerald-400 text-xs font-bold">
+              <CheckCircle2 size={18} className="shrink-0" />
+              <p>{info}</p>
+            </div>
+          )}
+
           {error && (
             <div className="bg-rose-500/10 border border-rose-500/20 rounded-2xl p-4 flex items-center gap-3 text-rose-500 text-xs font-bold animate-in fade-in slide-in-from-top-1">
               <AlertCircle size={18} />
@@ -423,16 +463,13 @@ export default function LoginPage() {
 
               <div className="space-y-2">
                 <label className="block text-[10px] font-black text-slate-500 uppercase tracking-widest ml-1">Senha de Acesso</label>
-                <div className="relative group">
-                  <Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-600 group-focus-within:text-[#d4ff3f] transition-colors" size={20} />
-                  <input 
-                    type="password" 
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    className="w-full bg-[#0a0a0a] border border-slate-800/50 rounded-2xl py-4 pl-12 pr-4 text-white font-bold focus:ring-2 focus:ring-[#d4ff3f]/30 focus:border-[#d4ff3f]/50 transition-all outline-none placeholder:text-slate-700"
-                    placeholder="••••••••"
-                  />
-                </div>
+                <SenhaInput
+                  value={password}
+                  onChange={setPassword}
+                  autoComplete="current-password"
+                  icon={<Lock className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-600 group-focus-within:text-[#d4ff3f] transition-colors" size={20} />}
+                  className="w-full bg-[#0a0a0a] border border-slate-800/50 rounded-2xl py-4 pl-12 pr-4 text-white font-bold focus:ring-2 focus:ring-[#d4ff3f]/30 focus:border-[#d4ff3f]/50 transition-all outline-none placeholder:text-slate-700"
+                />
               </div>
 
               <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest px-1">
@@ -445,7 +482,14 @@ export default function LoginPage() {
                   />
                   Lembrar
                 </label>
-                <a href="#" className="text-slate-500 hover:text-[#d4ff3f] transition-colors">Recuperar Senha</a>
+                <button
+                  type="button"
+                  onClick={handleEsqueciSenha}
+                  disabled={enviandoRecuperacao}
+                  className="flex items-center gap-1 text-slate-500 hover:text-[#d4ff3f] transition-colors disabled:opacity-50"
+                >
+                  {enviandoRecuperacao && <Loader2 size={12} className="animate-spin" />} Esqueci minha senha
+                </button>
               </div>
 
               <button 

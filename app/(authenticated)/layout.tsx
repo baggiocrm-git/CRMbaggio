@@ -62,6 +62,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           user_metadata: { ...(userData.user_metadata || {}), role: userRole },
         };
 
+        // Senha provisória: precisa criar uma senha nova antes de usar o sistema
+        if (userData.user_metadata?.must_change_password) {
+          router.replace('/trocar-senha');
+          return;
+        }
+
         setUser(updatedUser);
 
         if (!canAccessPathForRole(userRole, pathname)) {

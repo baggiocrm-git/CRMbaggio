@@ -3,7 +3,7 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertCircle, CalendarCheck, CheckCircle2, ChevronRight, ClipboardList, Download, Loader2, LogOut, X, XCircle } from 'lucide-react';
+import { AlertCircle, CalendarCheck, CheckCircle2, ChevronRight, ClipboardList, Download, KeyRound, Loader2, LogOut, X, XCircle } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import {
@@ -68,6 +68,10 @@ function PortalRdos() {
       const { data: auth } = await supabase.auth.getUser();
       if (!auth.user) {
         router.replace(`/login?next=${encodeURIComponent(window.location.pathname + window.location.search)}`);
+        return;
+      }
+      if (auth.user.user_metadata?.must_change_password) {
+        router.replace('/trocar-senha');
         return;
       }
       const meta = auth.user.user_metadata || {};
@@ -190,6 +194,9 @@ function PortalRdos() {
           </h1>
           <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{nomeUsuario}</p>
         </div>
+        <button onClick={() => router.push('/trocar-senha')} className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-white">
+          <KeyRound size={16} /> Alterar senha
+        </button>
         <button onClick={sair} className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-white">
           <LogOut size={16} /> Sair
         </button>
