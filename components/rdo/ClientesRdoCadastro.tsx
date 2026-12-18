@@ -1,9 +1,21 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Check, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Loader2, Pencil, Plus, Trash2, X } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
-import { ClienteRdo, carregarClientesRdo, erroClienteDuplicado, maiusc, renomearClienteRdo } from '@/lib/rdo';
+import {
+  ClienteRdo,
+  carregarClientesRdo,
+  confirmarExclusaoCliente,
+  erroClienteDuplicado,
+  excluirClienteRdo,
+  excluirSolicitanteRdo,
+  maiusc,
+  renomearClienteRdo,
+  textoExcluirSolicitante,
+} from '@/lib/rdo';
+
+type Solic = { id: string; nome: string; email: string | null; usuario_id: string | null; rdo_cliente_id: string };
 
 const inp = 'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none';
 
@@ -13,7 +25,8 @@ const errMsg = (e: unknown, fb: string) =>
 /** Cadastro de Clientes do RDO (lista própria, separada da agenda de Contatos). */
 export default function ClientesRdoCadastro() {
   const [clientes, setClientes] = useState<ClienteRdo[] | null>(null);
-  const [qtdSolic, setQtdSolic] = useState<Record<string, number>>({});
+  const [solics, setSolics] = useState<Solic[]>([]);
+  const [aberto, setAberto] = useState<string | null>(null);
   const [novo, setNovo] = useState('');
   const [editando, setEditando] = useState<{ id: string; nome: string } | null>(null);
   const [busca, setBusca] = useState('');
@@ -24,12 +37,10 @@ export default function ClientesRdoCadastro() {
     try {
       const [c, { data }] = await Promise.all([
         carregarClientesRdo(),
-        supabase.from('contatos').select('rdo_cliente_id').not('rdo_cliente_id', 'is', null),
+        supabase.from('contatos').select('id, nome, email, usuario_id, rdo_cliente_id').not('rdo_cliente_id', 'is', null).order('nome'),
       ]);
       setClientes(c);
-      const q: Record<string, number> = {};
-      ((data as { rdo_cliente_id: string }[]) || []).forEach((r) => (q[r.rdo_cliente_id] = (q[r.rdo_cliente_id] || 0) + 1));
-      setQtdSolic(q);
+      setSolics((data as Solic[]) || []);
     } catch (e) {
       setClientes([]);
       setMsg({ ok: false, t: `${errMsg(e, 'Erro ao carregar.')} A migração 20261218120000_rdo_cadastro_clientes.sql foi aplicada?` });
@@ -78,12 +89,20 @@ export default function ClientesRdoCadastro() {
       if (error) throw error;
     }, c.ativo ? 'Cliente desativado: não aparece mais para novos RDOs.' : 'Cliente reativado.');
 
+  const doCliente = (id: string) => solics.filter((x) => x.rdo_cliente_id === id);
+
   const excluir = (c: ClienteRdo) => {
-    if (!window.confirm(`Excluir o cliente "${c.nome}" do cadastro do RDO?\n\nOs RDOs já feitos continuam com o nome gravado. Os solicitantes dele continuam em Contatos, mas deixam de aparecer no filtro "Clientes do RDO".`)) return;
-    executar(async () => {
-      const { error } = await supabase.from('rdo_clientes').delete().eq('id', c.id);
-      if (error) throw error;
-    }, 'Cliente excluído.');
+    const escolha = confirmarExclusaoCliente(c.nome, doCliente(c.id).length);
+    if (!escolha) return;
+    executar(
+      () => excluirClienteRdo(c.id, escolha.comSolicitantes),
+      escolha.comSolicitantes ? 'Cliente e solicitantes excluídos.' : 'Cliente excluído. Os solicitantes ficaram na agenda de Contatos.'
+    );
+  };
+
+  const excluirSolic = (x: Solic) => {
+    if (!window.confirm(textoExcluirSolicitante(x.nome, Boolean(x.usuario_id)))) return;
+    executar(() => excluirSolicitanteRdo(x.id), 'Solicitante excluído.');
   };
 
   const lista = (clientes || []).filter((c) => !busca || c.nome.toLowerCase().includes(busca.toLowerCase()));
@@ -105,7 +124,8 @@ export default function ClientesRdoCadastro() {
           <p className="py-3 text-center text-[10px] text-slate-500">Nenhum cliente cadastrado.</p>
         ) : (
           lista.map((c) => (
-            <div key={c.id} className={`flex items-center gap-2 rounded-lg bg-[#0f0f0f] px-3 py-1.5 ${c.ativo ? '' : 'opacity-50'}`}>
+            <div key={c.id} className="rounded-lg bg-[#0f0f0f]">
+            <div className={`flex items-center gap-2 px-3 py-1.5 ${c.ativo ? '' : 'opacity-50'}`}>
               {editando?.id === c.id ? (
                 <>
                   <input
@@ -124,8 +144,10 @@ export default function ClientesRdoCadastro() {
                 </>
               ) : (
                 <>
-                  <span className="flex-1 text-xs font-bold">{c.nome}</span>
-                  <span className="text-[9px] text-slate-500">{qtdSolic[c.id] || 0} solicitante(s)</span>
+                  <button onClick={() => setAberto(aberto === c.id ? null : c.id)} className="flex flex-1 items-center gap-1 text-left text-xs font-bold">
+                    {aberto === c.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />} {c.nome}
+                  </button>
+                  <span className="text-[9px] text-slate-500">{doCliente(c.id).length} solicitante(s)</span>
                   <button onClick={() => alternar(c)} disabled={busy} className="text-[9px] font-black uppercase tracking-widest text-slate-400 hover:text-white">
                     {c.ativo ? 'Ativo' : 'Inativo'}
                   </button>
@@ -137,6 +159,27 @@ export default function ClientesRdoCadastro() {
                   </button>
                 </>
               )}
+            </div>
+            {aberto === c.id && (
+              <div className="space-y-1 border-t border-slate-800/60 px-3 py-2 pl-8">
+                {doCliente(c.id).length === 0 ? (
+                  <p className="text-[10px] text-slate-500">Nenhum solicitante. Cadastre pelo próprio RDO.</p>
+                ) : (
+                  doCliente(c.id).map((x) => (
+                    <div key={x.id} className="flex items-center gap-2 text-[11px]">
+                      <span className="flex-1">
+                        {x.nome}
+                        <span className="ml-2 text-[10px] text-slate-500">{x.email || 'sem e-mail'}</span>
+                        {x.usuario_id && <span className="ml-2 text-[9px] font-black uppercase tracking-widest text-amber-400">portal</span>}
+                      </span>
+                      <button onClick={() => excluirSolic(x)} disabled={busy} className="text-slate-500 hover:text-rose-400" title="Excluir solicitante">
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
             </div>
           ))
         )}

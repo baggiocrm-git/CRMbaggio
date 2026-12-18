@@ -26,6 +26,10 @@ import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import {
   CONTATO_RDO_COLS,
+  confirmarExclusaoCliente,
+  excluirClienteRdo,
+  excluirSolicitanteRdo,
+  textoExcluirSolicitante,
   ClienteRdo,
   carregarClientesRdo,
   erroClienteDuplicado,
@@ -441,6 +445,38 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     }
   };
 
+  const excluirSolicitante = async (c: ContatoCliente) => {
+    if (!window.confirm(textoExcluirSolicitante(c.nome, Boolean(c.usuario_id)))) return;
+    setBusy('contato');
+    try {
+      await excluirSolicitanteRdo(c.id);
+      if (form?.solicitante_id === c.id && editable) set({ solicitante_id: null, solicitante_nome: '', setor: '' });
+      await carregarContatos();
+      notify('ok', 'Solicitante excluído.');
+    } catch (err) {
+      notify('error', errMsg(err, 'Erro ao excluir o solicitante.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const excluirCliente = async () => {
+    if (!clienteAtual) return;
+    const escolha = confirmarExclusaoCliente(clienteAtual.nome, solicitantes.length);
+    if (!escolha) return;
+    setBusy('contato');
+    try {
+      await excluirClienteRdo(clienteAtual.id, escolha.comSolicitantes);
+      if (editable) set({ cliente_nome: '', solicitante_id: null, solicitante_nome: '', setor: '' });
+      await carregarContatos();
+      notify('ok', editable ? 'Cliente excluído. Escolha outro cliente para este RDO.' : 'Cliente excluído do cadastro. Este RDO mantém o nome gravado.');
+    } catch (err) {
+      notify('error', errMsg(err, 'Erro ao excluir o cliente.'));
+    } finally {
+      setBusy(null);
+    }
+  };
+
   // Equipe (mão de obra / homem-hora)
   /** Função padrão (botão) ou "Outra função" (escolhe na lista de insumos de mão de obra). */
   const addFuncao = (funcaoPadrao?: string) => {
@@ -800,15 +836,27 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
               onCreate={(t) => setNovoContato({ modo: 'cliente', empresa: t, nome: '', email: '', celular: '' })}
             />
             {form.cliente_nome && (
-              <button
-                type="button"
-                onClick={() =>
-                  setNovoContato({ modo: 'editar_cliente', empresaOriginal: form.cliente_nome, empresa: form.cliente_nome, nome: '', email: '', celular: '' })
-                }
-                className="mt-1 flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-[#d4ff3f]"
-              >
-                <Pencil size={11} /> Editar cliente
-              </button>
+              <div className="mt-1 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNovoContato({ modo: 'editar_cliente', empresaOriginal: form.cliente_nome, empresa: form.cliente_nome, nome: '', email: '', celular: '' })
+                  }
+                  className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-[#d4ff3f]"
+                >
+                  <Pencil size={11} /> Editar cliente
+                </button>
+                {clienteAtual && (
+                  <button
+                    type="button"
+                    disabled={busy === 'contato'}
+                    onClick={excluirCliente}
+                    className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-rose-400"
+                  >
+                    <Trash2 size={11} /> Excluir cliente
+                  </button>
+                )}
+              </div>
             )}
           </div>
           <div>
@@ -857,6 +905,14 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                   className="flex items-center gap-1 font-black uppercase tracking-widest hover:text-[#d4ff3f]"
                 >
                   <Pencil size={11} /> Editar
+                </button>
+                <button
+                  type="button"
+                  disabled={busy === 'contato'}
+                  onClick={() => excluirSolicitante(solicitante)}
+                  className="flex items-center gap-1 font-black uppercase tracking-widest hover:text-rose-400"
+                >
+                  <Trash2 size={11} /> Excluir
                 </button>
                 <ClientAccess contato={solicitante} onLinked={() => carregarContatos()} />
               </div>

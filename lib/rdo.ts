@@ -203,6 +203,40 @@ export async function renomearClienteRdo(id: string, nome: string) {
   return novo;
 }
 
+/** Exclui o solicitante (o contato). RDOs já feitos mantêm o nome gravado. */
+export async function excluirSolicitanteRdo(id: string) {
+  const { error } = await supabase.from('contatos').delete().eq('id', id);
+  if (error) throw error;
+}
+
+/**
+ * Exclui o cliente do cadastro do RDO. Com `comSolicitantes`, exclui também os contatos
+ * ligados a ele; sem, eles ficam só na agenda de Contatos.
+ */
+export async function excluirClienteRdo(id: string, comSolicitantes: boolean) {
+  if (comSolicitantes) {
+    const { error } = await supabase.from('contatos').delete().eq('rdo_cliente_id', id);
+    if (error) throw error;
+  }
+  const { error } = await supabase.from('rdo_clientes').delete().eq('id', id);
+  if (error) throw error;
+}
+
+/** Pergunta (com confirm) como excluir um cliente. Devolve null se cancelar. */
+export function confirmarExclusaoCliente(nome: string, qtdSolicitantes: number): null | { comSolicitantes: boolean } {
+  if (!window.confirm(`Excluir o cliente "${nome}" do cadastro do RDO?\n\nOs RDOs já feitos continuam com o nome gravado.`)) return null;
+  if (!qtdSolicitantes) return { comSolicitantes: false };
+  const tudo = window.confirm(
+    `Este cliente tem ${qtdSolicitantes} solicitante(s).\n\nOK = excluir também os solicitantes\nCancelar = manter os solicitantes na agenda de Contatos`
+  );
+  return { comSolicitantes: tudo };
+}
+
+/** Texto de confirmação para excluir um solicitante. */
+export const textoExcluirSolicitante = (nome: string, temAcesso: boolean) =>
+  `Excluir o solicitante "${nome}"?\n\nEle sai do RDO e da agenda de Contatos. Os RDOs já feitos continuam com o nome gravado.` +
+  (temAcesso ? '\n\nAtenção: ele tem acesso ao portal do cliente e deixará de ver e assinar os RDOs.' : '');
+
 export const erroClienteDuplicado = (err: unknown) =>
   /rdo_clientes_chave_uk|duplicate key/i.test(err && typeof err === 'object' && 'message' in err ? String((err as { message: unknown }).message) : '')
     ? 'Já existe um cliente do RDO com esse nome.'
