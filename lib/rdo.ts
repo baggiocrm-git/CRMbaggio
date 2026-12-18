@@ -611,36 +611,61 @@ export async function carregarConfig(): Promise<RdoConfig> {
 // Assinaturas (selo padrão, sem desenho)
 // ---------------------------------------------------------------------------
 
-/** Assinante da construtora: nome e cargo que aparecem no selo. */
+/** Assinante da construtora: nome e cargo que aparecem no selo. Pode não ter login (usuario_id nulo). */
 export interface Assinante {
-  usuario_id: string;
+  id: string;
+  usuario_id: string | null;
   nome: string;
   cargo: string;
+  ativo: boolean;
 }
 
+const ASSINANTE_COLS = 'id, usuario_id, nome, cargo, ativo';
+
 export async function carregarAssinantes(): Promise<Assinante[]> {
-  const { data } = await supabase.from('rdo_assinantes').select('usuario_id, nome, cargo').order('nome');
+  const { data } = await supabase.from('rdo_assinantes').select(ASSINANTE_COLS).order('nome');
   return (data as Assinante[]) || [];
 }
 
-/** Cadastro de assinante do usuário logado (null se ainda não tiver). */
+/** Cadastro de assinante ligado ao login atual (null se ainda não tiver). */
 export async function carregarMeuAssinante(): Promise<Assinante | null> {
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) return null;
-  const { data } = await supabase.from('rdo_assinantes').select('usuario_id, nome, cargo').eq('usuario_id', auth.user.id).maybeSingle();
+  const { data } = await supabase.from('rdo_assinantes').select(ASSINANTE_COLS).eq('usuario_id', auth.user.id).maybeSingle();
   return (data as Assinante) || null;
 }
 
+/** Cria ou atualiza o cadastro de assinante ligado ao login atual. */
 export async function salvarMeuAssinante(nome: string, cargo: string): Promise<Assinante> {
   const { data: auth } = await supabase.auth.getUser();
   if (!auth.user) throw new Error('Sessão expirada. Entre novamente.');
+  const dados = { nome: maiusc(nome).trim(), cargo: cargo.trim(), ativo: true, updated_at: new Date().toISOString() };
+  const atual = await carregarMeuAssinante();
+  const q = atual
+    ? supabase.from('rdo_assinantes').update(dados).eq('id', atual.id)
+    : supabase.from('rdo_assinantes').insert({ ...dados, usuario_id: auth.user.id });
+  const { data, error } = await q.select(ASSINANTE_COLS).single();
+  if (error) throw error;
+  return data as Assinante;
+}
+
+/** Cadastra um assinante sem login (ex.: técnico que só assina o RDO). */
+export async function criarAssinante(nome: string, cargo: string): Promise<Assinante> {
   const { data, error } = await supabase
     .from('rdo_assinantes')
-    .upsert({ usuario_id: auth.user.id, nome: maiusc(nome).trim(), cargo: cargo.trim(), updated_at: new Date().toISOString() })
-    .select('usuario_id, nome, cargo')
+    .insert({ nome: maiusc(nome).trim(), cargo: cargo.trim() })
+    .select(ASSINANTE_COLS)
     .single();
   if (error) throw error;
   return data as Assinante;
+}
+
+export async function atualizarAssinante(id: string, dados: Partial<Pick<Assinante, 'nome' | 'cargo' | 'ativo'>>) {
+  const { error } = await supabase
+    .from('rdo_assinantes')
+    .update({ ...dados, ...(dados.nome ? { nome: maiusc(dados.nome).trim() } : {}), updated_at: new Date().toISOString() })
+    .eq('id', id);
+  if (error) throw error;
 }
 
 export async function carregarEngenheiroResponsavel(): Promise<string | null> {

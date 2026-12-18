@@ -684,12 +684,12 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     if (id) setAssinarEtapa('elab');
   };
 
-  const confirmarAssinatura = async (): Promise<boolean> => {
+  const confirmarAssinatura = async (assinanteId: string | null): Promise<boolean> => {
     if (!form?.id || !assinarEtapa) return false;
     const id = form.id;
     const { error } =
       assinarEtapa === 'elab'
-        ? await supabase.rpc('rdo_assinar_elaborador', { p_rdo_id: id })
+        ? await supabase.rpc('rdo_assinar_elaborador', { p_rdo_id: id, p_assinante_id: assinanteId })
         : await supabase.rpc('rdo_assinar_responsavel', { p_rdo_id: id });
     if (error) {
       notify('error', errMsg(error, 'Erro ao assinar.'));

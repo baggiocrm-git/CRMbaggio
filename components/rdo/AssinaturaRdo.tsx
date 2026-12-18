@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { BadgeCheck, Clock, Loader2, Pencil, ShieldCheck, X } from 'lucide-react';
-import { Assinante, carregarMeuAssinante, formatDataHora, maiusc, nomeAssinatura, salvarMeuAssinante } from '@/lib/rdo';
+import { Assinante, carregarAssinantes, carregarMeuAssinante, criarAssinante, formatDataHora, maiusc, nomeAssinatura, salvarMeuAssinante } from '@/lib/rdo';
 import { supabase } from '@/lib/supabase';
 
 const inp = 'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-xl px-3 py-2 text-sm text-white outline-none focus:ring-1 focus:ring-[#d4ff3f]/40';
@@ -19,6 +19,7 @@ export function SeloTela({
   codigo,
   extra,
   pendente,
+  previa,
 }: {
   etapa: string;
   nome?: string | null;
@@ -27,6 +28,7 @@ export function SeloTela({
   codigo?: string | null;
   extra?: string | null;
   pendente?: string;
+  previa?: boolean;
 }) {
   const assinado = Boolean(em && nome);
   return (
@@ -34,8 +36,8 @@ export function SeloTela({
       <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">{etapa}</p>
       {assinado ? (
         <>
-          <p className="mt-1 flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-emerald-400">
-            <BadgeCheck size={13} /> Assinado digitalmente
+          <p className={`mt-1 flex items-center gap-1 text-[10px] font-black uppercase tracking-widest ${previa ? 'text-slate-400' : 'text-emerald-400'}`}>
+            <BadgeCheck size={13} /> {previa ? 'Prévia da assinatura' : 'Assinado digitalmente'}
           </p>
           <p className="mt-1 font-serif text-lg italic text-white">{nomeAssinatura(nome)}</p>
           <p className="text-[11px] font-bold text-slate-300">
@@ -58,8 +60,10 @@ export function SeloTela({
 }
 
 /**
- * Assinatura da construtora com selo padrão. Na primeira vez pede nome e cargo do assinante
- * (fica cadastrado); depois mostra a prévia do selo e pede confirmação.
+ * Assinatura da construtora com selo padrão (sem desenho).
+ * 1ª etapa: escolhe na lista quem está assinando (ou cadastra a pessoa ali mesmo).
+ * 2ª etapa: o engenheiro assina com o cadastro ligado ao login dele.
+ * Em ambas é preciso marcar a confirmação antes de clicar em "Confirmar assinatura".
  */
 export function AssinarConstrutoraModal({
   etapa,
@@ -69,59 +73,69 @@ export function AssinarConstrutoraModal({
 }: {
   etapa: 'elab' | 'resp';
   numero: string;
-  onConfirmar: () => Promise<boolean>;
+  onConfirmar: (assinanteId: string | null) => Promise<boolean>;
   onFechar: () => void;
 }) {
   const [carregando, setCarregando] = useState(true);
-  const [assinante, setAssinante] = useState<Assinante | null>(null);
-  const [editando, setEditando] = useState(false);
-  const [nome, setNome] = useState('');
-  const [cargo, setCargo] = useState('');
+  const [lista, setLista] = useState<Assinante[]>([]);
+  const [escolhido, setEscolhido] = useState<string>('');
+  const [form, setForm] = useState<{ nome: string; cargo: string; proprio: boolean } | null>(null);
+  const [certeza, setCerteza] = useState(false);
   const [busy, setBusy] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
+  const carregar = async (selecionar?: string) => {
+    const [todos, meu] = await Promise.all([carregarAssinantes(), carregarMeuAssinante()]);
+    const ativos = todos.filter((a) => a.ativo);
+    setLista(etapa === 'resp' ? (meu ? [meu] : []) : ativos);
+    const alvo = selecionar || (etapa === 'resp' ? meu?.id : '') || '';
+    setEscolhido(alvo);
+    return { ativos, meu };
+  };
+
   useEffect(() => {
     (async () => {
-      const a = await carregarMeuAssinante();
-      setAssinante(a);
-      if (a) {
-        setNome(a.nome);
-        setCargo(a.cargo);
-      } else {
+      const { ativos, meu } = await carregar();
+      if (etapa === 'resp' && !meu) {
         const { data } = await supabase.auth.getUser();
         const meta = data.user?.user_metadata || {};
-        setNome(maiusc(String(meta.full_name || meta.name || '')));
-        setCargo(etapa === 'resp' ? 'Engenheiro Civil Responsável' : '');
-        setEditando(true);
+        setForm({ nome: maiusc(String(meta.full_name || meta.name || '')), cargo: 'Engenheiro Civil Responsável', proprio: true });
+      } else if (etapa === 'elab' && ativos.length === 0) {
+        setForm({ nome: '', cargo: '', proprio: false });
       }
       setCarregando(false);
     })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [etapa]);
 
-  const salvarCadastro = async () => {
-    if (!nome.trim() || !cargo.trim()) return;
+  const selecionado = lista.find((a) => a.id === escolhido) || null;
+
+  const salvarForm = async () => {
+    if (!form?.nome.trim() || !form.cargo.trim()) return;
     setBusy(true);
     setErro(null);
     try {
-      const a = await salvarMeuAssinante(nome, cargo);
-      setAssinante(a);
-      setEditando(false);
+      const a = form.proprio ? await salvarMeuAssinante(form.nome, form.cargo) : await criarAssinante(form.nome, form.cargo);
+      await carregar(a.id);
+      setForm(null);
+      setCerteza(false);
     } catch (e) {
-      setErro(e instanceof Error ? e.message : 'Erro ao salvar o cadastro.');
+      setErro(e && typeof e === 'object' && 'message' in e ? String((e as { message: unknown }).message) : 'Erro ao salvar o cadastro.');
     } finally {
       setBusy(false);
     }
   };
 
   const assinar = async () => {
+    if (!selecionado || !certeza) return;
     setBusy(true);
     setErro(null);
-    const ok = await onConfirmar();
+    const ok = await onConfirmar(etapa === 'elab' ? selecionado.id : null);
     setBusy(false);
     if (ok) onFechar();
   };
 
-  const titulo = etapa === 'elab' ? 'Assinar como quem elaborou o RDO' : 'Assinar como engenheiro responsável';
+  const titulo = etapa === 'elab' ? 'Assinatura de quem elaborou o RDO' : 'Assinatura do engenheiro responsável';
 
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/75 p-4">
@@ -137,18 +151,20 @@ export function AssinarConstrutoraModal({
 
         {carregando ? (
           <Loader2 className="mx-auto animate-spin text-slate-500" />
-        ) : editando ? (
+        ) : form ? (
           <>
             <p className="text-xs text-slate-400">
-              {assinante ? 'Altere seus dados de assinante.' : 'Primeira assinatura: cadastre como seu nome e cargo devem aparecer no selo. Fica salvo para as próximas.'}
+              {form.proprio
+                ? 'Cadastre como seu nome e cargo devem aparecer no selo. Fica salvo para as próximas assinaturas.'
+                : 'Cadastre a pessoa que assina. Ela fica na lista para as próximas vezes.'}
             </p>
             <div>
               <label className={lbl}>Nome completo</label>
-              <input value={nome} onChange={(e) => setNome(maiusc(e.target.value))} className={inp} placeholder="Ex.: CARLOS EDUARDO SILVEIRA" autoFocus />
+              <input value={form.nome} onChange={(e) => setForm({ ...form, nome: maiusc(e.target.value) })} className={inp} placeholder="Ex.: JOÃO PEREIRA DA SILVA" autoFocus />
             </div>
             <div>
               <label className={lbl}>Cargo na construtora</label>
-              <input value={cargo} onChange={(e) => setCargo(e.target.value)} list="cargos-assinante" className={inp} placeholder="Ex.: Técnico de Segurança do Trabalho" />
+              <input value={form.cargo} onChange={(e) => setForm({ ...form, cargo: e.target.value })} list="cargos-assinante" className={inp} placeholder="Ex.: Técnico de Segurança do Trabalho" />
               <datalist id="cargos-assinante">
                 {CARGOS_SUGERIDOS.map((c) => (
                   <option key={c} value={c} />
@@ -157,53 +173,90 @@ export function AssinarConstrutoraModal({
             </div>
             {erro && <p className="text-xs font-bold text-rose-400">{erro}</p>}
             <div className="flex justify-end gap-2">
-              {assinante && (
-                <button onClick={() => setEditando(false)} className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
+              {lista.length > 0 && (
+                <button onClick={() => setForm(null)} className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
                   Voltar
                 </button>
               )}
               <button
-                onClick={salvarCadastro}
-                disabled={busy || !nome.trim() || !cargo.trim()}
+                onClick={salvarForm}
+                disabled={busy || !form.nome.trim() || !form.cargo.trim()}
                 className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
               >
-                {busy && <Loader2 size={14} className="animate-spin" />} Salvar e continuar
+                {busy && <Loader2 size={14} className="animate-spin" />} Salvar
               </button>
             </div>
           </>
         ) : (
-          assinante && (
-            <>
-              <p className="text-xs text-slate-400">Prévia do selo que vai em todas as páginas do RDO {numero}:</p>
-              <SeloTela
-                etapa={etapa === 'elab' ? 'Elaborado por' : 'Engenheiro responsável'}
-                nome={assinante.nome}
-                cargo={assinante.cargo}
-                em={new Date().toISOString()}
-              />
-              <button onClick={() => setEditando(true)} className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-[#d4ff3f]">
-                <Pencil size={11} /> Alterar meu nome ou cargo
-              </button>
-              <p className="text-xs font-bold text-slate-200">
-                {etapa === 'elab'
-                  ? `Confirma a assinatura do RDO ${numero}? Depois dela o RDO fica travado e segue para o engenheiro responsável.`
-                  : `Confirma a assinatura do RDO ${numero}? Depois dela o RDO segue para a assinatura do cliente.`}
-              </p>
-              {erro && <p className="text-xs font-bold text-rose-400">{erro}</p>}
-              <div className="flex justify-end gap-2">
-                <button onClick={onFechar} className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                  Cancelar
-                </button>
-                <button
-                  onClick={assinar}
-                  disabled={busy}
-                  className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
+          <>
+            {etapa === 'elab' ? (
+              <div>
+                <label className={lbl}>Quem está assinando?</label>
+                <select
+                  value={escolhido}
+                  onChange={(e) => {
+                    if (e.target.value === '__novo') {
+                      setForm({ nome: '', cargo: '', proprio: false });
+                      return;
+                    }
+                    setEscolhido(e.target.value);
+                    setCerteza(false);
+                  }}
+                  className={inp}
                 >
-                  {busy ? <Loader2 size={14} className="animate-spin" /> : <BadgeCheck size={14} />} Confirmar assinatura
-                </button>
+                  <option value="">Escolha o nome…</option>
+                  {lista.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.nome} — {a.cargo}
+                    </option>
+                  ))}
+                  <option value="__novo">+ Cadastrar outra pessoa</option>
+                </select>
               </div>
-            </>
-          )
+            ) : (
+              selecionado && (
+                <button
+                  onClick={() => setForm({ nome: selecionado.nome, cargo: selecionado.cargo, proprio: true })}
+                  className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-slate-500 hover:text-[#d4ff3f]"
+                >
+                  <Pencil size={11} /> Alterar meu nome ou cargo
+                </button>
+              )
+            )}
+
+            {selecionado && (
+              <>
+                <SeloTela
+                  etapa={etapa === 'elab' ? 'Elaborado por' : 'Engenheiro responsável'}
+                  nome={selecionado.nome}
+                  cargo={selecionado.cargo}
+                  em={new Date().toISOString()}
+                  previa
+                />
+                <label className="flex cursor-pointer items-start gap-2 rounded-xl border border-slate-800 bg-[#0f0f0f] p-3 text-xs text-slate-200">
+                  <input type="checkbox" checked={certeza} onChange={(e) => setCerteza(e.target.checked)} className="mt-0.5 h-4 w-4 accent-[#d4ff3f]" />
+                  <span>
+                    Confirmo que <b>{selecionado.nome}</b> ({selecionado.cargo}) está assinando o RDO <b>{numero}</b> e que as informações conferem.
+                    {etapa === 'elab' ? ' Depois da assinatura o RDO fica travado e vai para o engenheiro responsável.' : ' Depois da assinatura o RDO vai para o cliente.'}
+                  </span>
+                </label>
+              </>
+            )}
+
+            {erro && <p className="text-xs font-bold text-rose-400">{erro}</p>}
+            <div className="flex justify-end gap-2">
+              <button onClick={onFechar} className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
+                Cancelar
+              </button>
+              <button
+                onClick={assinar}
+                disabled={busy || !selecionado || !certeza}
+                className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-40"
+              >
+                {busy ? <Loader2 size={14} className="animate-spin" /> : <BadgeCheck size={14} />} Confirmar assinatura
+              </button>
+            </div>
+          </>
         )}
       </div>
     </div>
