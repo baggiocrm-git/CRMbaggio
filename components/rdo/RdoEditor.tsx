@@ -26,6 +26,7 @@ import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import {
   CONTATO_RDO_COLS,
+  salvarSolicitanteRdo,
   confirmarExclusaoCliente,
   excluirClienteRdo,
   excluirSolicitanteRdo,
@@ -391,14 +392,15 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         await carregarContatos();
         notify('ok', 'Cliente atualizado. RDOs já emitidos mantêm o nome antigo.');
       } else if (novoContato.modo === 'editar_solicitante' && novoContato.id) {
-        const { error } = await supabase
-          .from('contatos')
-          .update({ nome, email: novoContato.email.trim(), celular: novoContato.celular.trim() })
-          .eq('id', novoContato.id);
-        if (error) throw error;
+        const atual = contatos.find((c) => c.id === novoContato.id);
+        const aviso = await salvarSolicitanteRdo(
+          { id: novoContato.id, usuario_id: atual?.usuario_id || null, email: atual?.email || null },
+          { nome, email: novoContato.email, celular: novoContato.celular }
+        );
         await carregarContatos();
         if (form?.solicitante_id === novoContato.id && editable) set({ solicitante_nome: nome });
-        notify('ok', 'Solicitante atualizado.');
+        if (aviso) notify('error', aviso);
+        else notify('ok', atual?.usuario_id ? 'Solicitante atualizado (e o login do portal).' : 'Solicitante atualizado.');
       } else {
         // Cliente do RDO: usa o existente ou cadastra um novo
         let cliente = clientesRdo.find((c) => semAcento(c.nome) === semAcento(empresa)) || null;

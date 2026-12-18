@@ -27,7 +27,7 @@ export async function POST(req: Request) {
       }
     );
 
-    const { id, name, role } = await req.json();
+    const { id, name, role, email } = await req.json();
 
     if (!id) {
       return NextResponse.json({ error: 'Missing user ID' }, { status: 400 });
@@ -51,16 +51,38 @@ export async function POST(req: Request) {
       return respostaMfaNecessario('alterar o perfil de um administrador');
     }
 
-    const { data, error } = await supabaseAdmin.auth.admin.updateUserById(id, {
-      user_metadata: {
-        ...(alvo.user.user_metadata || {}),
-        full_name: name,
-        role: role
+    // 3) Troca de e-mail (login)
+    const emailNovo = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const mudouEmail = Boolean(emailNovo) && emailNovo !== (alvo.user.email || '').toLowerCase();
+    if (mudouEmail) {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailNovo)) {
+        return NextResponse.json({ error: 'E-mail inválido.' }, { status: 400 });
       }
+      if (isMasterUser(alvo.user)) {
+        return NextResponse.json({ error: 'O e-mail do Administrador Master não pode ser alterado.', code: 'MASTER_PROTEGIDO' }, { status: 403 });
+      }
+      if (isAdminAccount(alvo.user) && authorization.context.aal !== 'aal2') {
+        return respostaMfaNecessario('trocar o e-mail de um administrador');
+      }
+    }
+
+    const metadata: Record<string, unknown> = { ...(alvo.user.user_metadata || {}) };
+    if (name !== undefined) metadata.full_name = name;
+    if (role !== undefined) metadata.role = role;
+
+    const { data, error } = await supabaseAdmin.auth.admin.updateUserById(id, {
+      user_metadata: metadata,
+      ...(mudouEmail ? { email: emailNovo, email_confirm: true } : {}),
     });
 
     if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 });
+      const msg = /already|registered|exists/i.test(error.message) ? 'Já existe outro usuário com este e-mail.' : error.message;
+      return NextResponse.json({ error: msg }, { status: 400 });
+    }
+
+    // Mantém o e-mail do solicitante (Contatos) igual ao do login
+    if (mudouEmail) {
+      await supabaseAdmin.from('contatos').update({ email: emailNovo }).eq('usuario_id', id);
     }
 
     return NextResponse.json({ user: data.user });

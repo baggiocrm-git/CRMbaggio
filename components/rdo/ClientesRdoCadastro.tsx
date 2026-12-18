@@ -12,10 +12,19 @@ import {
   excluirSolicitanteRdo,
   maiusc,
   renomearClienteRdo,
+  salvarSolicitanteRdo,
   textoExcluirSolicitante,
 } from '@/lib/rdo';
 
-type Solic = { id: string; nome: string; email: string | null; usuario_id: string | null; rdo_cliente_id: string };
+type Solic = { id: string; nome: string; email: string | null; celular: string | null; usuario_id: string | null; rdo_cliente_id: string };
+
+const mascaraTel = (v: string) => {
+  const d = (v || '').replace(/\D/g, '').slice(0, 11);
+  if (d.length <= 2) return d;
+  if (d.length <= 6) return `(${d.slice(0, 2)}) ${d.slice(2)}`;
+  if (d.length <= 10) return `(${d.slice(0, 2)}) ${d.slice(2, 6)}-${d.slice(6)}`;
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+};
 
 const inp = 'w-full bg-[#0a0a0a] border border-slate-800/60 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none';
 
@@ -27,6 +36,7 @@ export default function ClientesRdoCadastro() {
   const [clientes, setClientes] = useState<ClienteRdo[] | null>(null);
   const [solics, setSolics] = useState<Solic[]>([]);
   const [aberto, setAberto] = useState<string | null>(null);
+  const [editSolic, setEditSolic] = useState<{ s: Solic; nome: string; email: string; celular: string } | null>(null);
   const [novo, setNovo] = useState('');
   const [editando, setEditando] = useState<{ id: string; nome: string } | null>(null);
   const [busca, setBusca] = useState('');
@@ -37,7 +47,7 @@ export default function ClientesRdoCadastro() {
     try {
       const [c, { data }] = await Promise.all([
         carregarClientesRdo(),
-        supabase.from('contatos').select('id, nome, email, usuario_id, rdo_cliente_id').not('rdo_cliente_id', 'is', null).order('nome'),
+        supabase.from('contatos').select('id, nome, email, celular, usuario_id, rdo_cliente_id').not('rdo_cliente_id', 'is', null).order('nome'),
       ]);
       setClientes(c);
       setSolics((data as Solic[]) || []);
@@ -98,6 +108,23 @@ export default function ClientesRdoCadastro() {
       () => excluirClienteRdo(c.id, escolha.comSolicitantes),
       escolha.comSolicitantes ? 'Cliente e solicitantes excluídos.' : 'Cliente excluído. Os solicitantes ficaram na agenda de Contatos.'
     );
+  };
+
+  const salvarSolic = async () => {
+    if (!editSolic || !editSolic.nome.trim()) return;
+    const { s: x, nome, email, celular } = editSolic;
+    setBusy(true);
+    setMsg(null);
+    try {
+      const aviso = await salvarSolicitanteRdo(x, { nome, email, celular });
+      setEditSolic(null);
+      setMsg(aviso ? { ok: false, t: aviso } : { ok: true, t: x.usuario_id ? 'Solicitante atualizado (e o login do portal).' : 'Solicitante atualizado.' });
+      await load();
+    } catch (e) {
+      setMsg({ ok: false, t: errMsg(e, 'Erro ao salvar o solicitante.') });
+    } finally {
+      setBusy(false);
+    }
   };
 
   const excluirSolic = (x: Solic) => {
@@ -165,18 +192,44 @@ export default function ClientesRdoCadastro() {
                 {doCliente(c.id).length === 0 ? (
                   <p className="text-[10px] text-slate-500">Nenhum solicitante. Cadastre pelo próprio RDO.</p>
                 ) : (
-                  doCliente(c.id).map((x) => (
+                  doCliente(c.id).map((x) =>
+                    editSolic?.s.id === x.id ? (
+                      <div key={x.id} className="grid grid-cols-1 gap-1.5 rounded-lg border border-slate-800 p-2 sm:grid-cols-[1fr_1fr_130px_auto]">
+                        <input value={editSolic.nome} onChange={(e) => setEditSolic({ ...editSolic, nome: maiusc(e.target.value) })} className={inp} placeholder="Nome" autoFocus />
+                        <input type="email" value={editSolic.email} onChange={(e) => setEditSolic({ ...editSolic, email: e.target.value })} className={inp} placeholder="E-mail" />
+                        <input inputMode="tel" value={editSolic.celular} onChange={(e) => setEditSolic({ ...editSolic, celular: mascaraTel(e.target.value) })} className={inp} placeholder="(42) 98433-0194" />
+                        <div className="flex items-center gap-2">
+                          <button onClick={salvarSolic} disabled={busy || !editSolic.nome.trim()} className="text-emerald-400" title="Salvar">
+                            {busy ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />}
+                          </button>
+                          <button onClick={() => setEditSolic(null)} className="text-slate-500" title="Cancelar">
+                            <X size={14} />
+                          </button>
+                        </div>
+                        {x.usuario_id && (
+                          <p className="text-[9px] text-amber-400 sm:col-span-4">Tem acesso ao portal: trocar o e-mail aqui também troca o e-mail de login dele.</p>
+                        )}
+                      </div>
+                    ) : (
                     <div key={x.id} className="flex items-center gap-2 text-[11px]">
                       <span className="flex-1">
                         {x.nome}
                         <span className="ml-2 text-[10px] text-slate-500">{x.email || 'sem e-mail'}</span>
                         {x.usuario_id && <span className="ml-2 text-[9px] font-black uppercase tracking-widest text-amber-400">portal</span>}
                       </span>
+                      <button
+                        onClick={() => setEditSolic({ s: x, nome: x.nome, email: x.email || '', celular: mascaraTel(x.celular || '') })}
+                        className="text-slate-500 hover:text-[#d4ff3f]"
+                        title="Editar nome, e-mail e celular"
+                      >
+                        <Pencil size={12} />
+                      </button>
                       <button onClick={() => excluirSolic(x)} disabled={busy} className="text-slate-500 hover:text-rose-400" title="Excluir solicitante">
                         <Trash2 size={12} />
                       </button>
                     </div>
-                  ))
+                    )
+                  )
                 )}
               </div>
             )}

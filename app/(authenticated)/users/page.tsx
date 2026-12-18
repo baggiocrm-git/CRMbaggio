@@ -175,7 +175,7 @@ export default function UsersManagementPage() {
     try {
       const endpoint = editingUser ? '/api/admin/update-user' : '/api/admin/create-user';
       const body = editingUser 
-        ? { id: editingUser.id, name: formData.name, role: formData.role }
+        ? { id: editingUser.id, name: formData.name, role: formData.role, email: formData.email }
         : formData;
 
       const { ok, data } = await chamarAdminApi(endpoint, body, pedirCodigo);
@@ -381,14 +381,21 @@ export default function UsersManagementPage() {
                         type="email" 
                         value={formData.email}
                         onChange={(e) => setFormData({...formData, email: e.target.value})}
-                        disabled={!!editingUser}
+                        disabled={ehMaster(editingUser)}
                         className={cn(
                           "w-full bg-[#0a0a0a] border border-slate-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-white outline-none focus:ring-2 focus:ring-[#d4ff3f]/50 transition-all",
-                          editingUser && "opacity-50 cursor-not-allowed"
+                          ehMaster(editingUser) && "opacity-50 cursor-not-allowed"
                         )}
                         placeholder="email@empresa.com"
                       />
                     </div>
+                    {editingUser && (
+                      <p className="mt-1 text-[10px] text-slate-500">
+                        {ehMaster(editingUser)
+                          ? 'O e-mail do Administrador Master é protegido e não pode ser trocado.'
+                          : 'Trocar o e-mail muda o login da pessoa (vale na hora, sem confirmação). Se for solicitante do RDO, o e-mail em Contatos acompanha.'}
+                      </p>
+                    )}
                   </div>
 
                   {!editingUser && (

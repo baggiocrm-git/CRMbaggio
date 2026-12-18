@@ -237,6 +237,44 @@ export const textoExcluirSolicitante = (nome: string, temAcesso: boolean) =>
   `Excluir o solicitante "${nome}"?\n\nEle sai do RDO e da agenda de Contatos. Os RDOs já feitos continuam com o nome gravado.` +
   (temAcesso ? '\n\nAtenção: ele tem acesso ao portal do cliente e deixará de ver e assinar os RDOs.' : '');
 
+/**
+ * Atualiza o e-mail de login (portal do cliente) para ficar igual ao do solicitante.
+ * Devolve um aviso quando não foi possível (ex.: usuário sem permissão de administrador).
+ */
+export async function sincronizarEmailLogin(usuarioId: string, email: string): Promise<string | null> {
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session) return 'Sessão expirada: o e-mail de login não foi alterado.';
+    const res = await fetch('/api/admin/update-user', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify({ id: usuarioId, email: email.trim() }),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || body?.error) {
+      return `O cadastro foi salvo, mas o e-mail de login do portal não mudou: ${body?.error || 'só administradores podem alterar logins'}. Ajuste em Configurações › Usuários.`;
+    }
+    return null;
+  } catch {
+    return 'O cadastro foi salvo, mas não foi possível atualizar o e-mail de login do portal.';
+  }
+}
+
+/** Salva nome, e-mail e celular do solicitante e, se ele tem acesso ao portal, o e-mail de login. */
+export async function salvarSolicitanteRdo(
+  c: { id: string; usuario_id: string | null; email: string | null },
+  dados: { nome: string; email: string; celular: string }
+): Promise<string | null> {
+  const { error } = await supabase
+    .from('contatos')
+    .update({ nome: maiusc(dados.nome).trim(), email: dados.email.trim(), celular: dados.celular.trim() })
+    .eq('id', c.id);
+  if (error) throw error;
+  const mudou = dados.email.trim().toLowerCase() !== (c.email || '').trim().toLowerCase();
+  if (c.usuario_id && mudou && dados.email.trim()) return sincronizarEmailLogin(c.usuario_id, dados.email);
+  return null;
+}
+
 export const erroClienteDuplicado = (err: unknown) =>
   /rdo_clientes_chave_uk|duplicate key/i.test(err && typeof err === 'object' && 'message' in err ? String((err as { message: unknown }).message) : '')
     ? 'Já existe um cliente do RDO com esse nome.'
