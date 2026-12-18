@@ -26,6 +26,8 @@ import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
 import {
   CONTATO_RDO_COLS,
+  cpfOculto,
+  podeAssinarComoResponsavel,
   salvarSolicitanteRdo,
   confirmarExclusaoCliente,
   excluirClienteRdo,
@@ -75,7 +77,7 @@ import {
   rdoTotais,
   tipoDiaLabel,
 } from '@/lib/rdo';
-import SignaturePad from '@/components/rdo/SignaturePad';
+import { AssinarConstrutoraModal, SeloTela } from '@/components/rdo/AssinaturaRdo';
 import ClientAccess from '@/components/rdo/ClientAccess';
 import SearchSelect from '@/components/rdo/SearchSelect';
 import FloatingPanel from '@/components/rdo/FloatingPanel';
@@ -176,9 +178,8 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     email: string;
     celular: string;
   }>(null);
-  const [assinando, setAssinando] = useState(false);
-  const [assinaturaImg, setAssinaturaImg] = useState<string | null>(null);
-  const [assinaturaNome, setAssinaturaNome] = useState('');
+  const [assinarEtapa, setAssinarEtapa] = useState<'elab' | 'resp' | null>(null);
+  const [podeResp, setPodeResp] = useState(false);
   type ResultadoBusca = { id: string; descricao: string; unidade: string; valor: number; origem: 'locacao' | 'valores' | 'tcpo' };
   const [busca, setBusca] = useState<{ index: number; termo: string; results: ResultadoBusca[] } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -227,7 +228,6 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         } else {
           const base = vazio(cfg.taxa_adm_percent);
           base.numero = await proximoNumero(base.data);
-          base.assinatura_empresa_nome = cfg.responsavel_nome || null;
           setForm(base);
         }
       } catch (err) {
@@ -238,6 +238,10 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     };
     load();
   }, [rdoId, carregarContatos]);
+
+  useEffect(() => {
+    podeAssinarComoResponsavel().then(setPodeResp);
+  }, []);
 
   // Atualiza os contatos ao voltar para a aba (ex.: e-mail do solicitante alterado em Contatos)
   useEffect(() => {
@@ -636,9 +640,6 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         taxa_adm_percent: form.taxa_adm_percent,
         periculosidade: Boolean(form.periculosidade),
         fotos: form.fotos,
-        assinatura_empresa_nome: form.assinatura_empresa_nome,
-        assinatura_empresa_img: form.assinatura_empresa_img,
-        assinatura_empresa_em: form.assinatura_empresa_em,
       };
       let id = form.id;
       if (id) {
@@ -668,32 +669,45 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     setDirty(false);
   };
 
-  const enviar = async () => {
+  /** 1ª assinatura: salva o RDO e abre o selo de quem elaborou. */
+  const assinarComoElaborador = async () => {
     if (!form) return;
     if (totais.geral <= 0) {
-      notify('error', 'O RDO está sem valores. Inclua mão de obra ou materiais antes de enviar.');
+      notify('error', 'O RDO está sem valores. Inclua mão de obra ou materiais antes de assinar.');
       return;
     }
-    if (!form.assinatura_empresa_img && !window.confirm('O RDO ainda não foi assinado pela construtora. Enviar assim mesmo?')) return;
+    if (!form.solicitante_id) {
+      notify('error', 'Escolha o solicitante do cliente antes de assinar: é ele quem assina por último.');
+      return;
+    }
     const id = await salvar(true);
-    if (!id) return;
-    setBusy('send');
-    try {
-      const { error } = await supabase.from('rdo_relatorios').update({ status: 'enviado' }).eq('id', id);
-      if (error) throw error;
-      await recarregar(id);
+    if (id) setAssinarEtapa('elab');
+  };
+
+  const confirmarAssinatura = async (): Promise<boolean> => {
+    if (!form?.id || !assinarEtapa) return false;
+    const id = form.id;
+    const { error } =
+      assinarEtapa === 'elab'
+        ? await supabase.rpc('rdo_assinar_elaborador', { p_rdo_id: id })
+        : await supabase.rpc('rdo_assinar_responsavel', { p_rdo_id: id });
+    if (error) {
+      notify('error', errMsg(error, 'Erro ao assinar.'));
+      return false;
+    }
+    await recarregar(id);
+    if (assinarEtapa === 'elab') {
+      notify('ok', 'RDO assinado. Agora ele aguarda a assinatura do engenheiro responsável.');
+    } else {
       await abrirEmail(id);
       notify(
         'ok',
         solicitante?.usuario_id
-          ? 'RDO enviado para assinatura. Escolha como mandar o e-mail com o link.'
-          : 'RDO enviado. Atenção: o solicitante ainda não tem login no portal. Crie o acesso para ele conseguir assinar.'
+          ? 'RDO assinado pelo engenheiro e liberado para o cliente. Escolha como mandar o e-mail com o link.'
+          : 'RDO liberado para o cliente. Atenção: o solicitante ainda não tem login no portal. Crie o acesso para ele conseguir assinar.'
       );
-    } catch (err) {
-      notify('error', errMsg(err, 'Erro ao enviar.'));
-    } finally {
-      setBusy(null);
     }
+    return true;
   };
 
   const abrirEmail = async (id: string) => {
@@ -723,7 +737,7 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
   };
 
   const retirar = async () => {
-    if (!form?.id || !window.confirm('Retirar o RDO da assinatura do cliente e voltar para edição?')) return;
+    if (!form?.id || !window.confirm('Retirar o RDO da assinatura e voltar para edição? As assinaturas da construtora serão desfeitas e precisarão ser feitas de novo.')) return;
     setBusy('reopen');
     const { error } = await supabase.from('rdo_relatorios').update({ status: 'rascunho' }).eq('id', form.id);
     setBusy(null);
@@ -736,12 +750,6 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
     const { error } = await supabase.from('rdo_relatorios').delete().eq('id', form.id);
     if (error) notify('error', errMsg(error, 'Erro ao excluir.'));
     else router.push('/rdo');
-  };
-
-  const confirmarAssinaturaEmpresa = () => {
-    if (!assinaturaImg || !assinaturaNome.trim()) return;
-    set({ assinatura_empresa_img: assinaturaImg, assinatura_empresa_nome: assinaturaNome.trim(), assinatura_empresa_em: new Date().toISOString() });
-    setAssinando(false);
   };
 
   // ------------------------------------------------------------- UI
@@ -802,13 +810,20 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
           )}
         </div>
 
+        {form.status === 'aguardando_responsavel' && (
+          <div className="rounded-2xl border border-sky-500/30 bg-sky-500/10 p-4 text-sm font-bold text-sky-300">
+            <Lock size={15} className="mr-2 inline" />
+            Assinado por {form.assinatura_elab_nome}. Aguardando a assinatura do engenheiro responsável
+            {podeResp ? ' (você).' : '.'}
+          </div>
+        )}
         {form.status === 'contestado' && (
           <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-4">
             <p className="text-[10px] font-black uppercase tracking-widest text-rose-400">
               Contestado por {form.assinatura_cliente_nome} em {form.assinatura_cliente_em ? new Date(form.assinatura_cliente_em).toLocaleString('pt-BR') : ''}
             </p>
             <p className="mt-1 text-sm font-bold text-rose-200">{form.contestacao}</p>
-            <p className="mt-1 text-[10px] text-slate-400">Corrija e envie de novo para assinatura.</p>
+            <p className="mt-1 text-[10px] text-slate-400">Corrija e assine de novo: o RDO passa outra vez pelo engenheiro antes de voltar ao cliente.</p>
           </div>
         )}
         {form.status === 'assinado' && (
@@ -1373,33 +1388,44 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
           )}
         </section>
 
-        {/* Assinatura da construtora */}
-        <section className={`${card} flex flex-wrap items-center justify-between gap-4`}>
-          <div>
-            <p className={`${secTitle} mb-1`}>Assinatura da construtora</p>
-            {form.assinatura_empresa_img ? (
-              <div className="flex items-center gap-4">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={form.assinatura_empresa_img} alt="Assinatura" className="h-12 rounded bg-white px-2" />
-                <span className="text-xs text-slate-300">
-                  {form.assinatura_empresa_nome} · {form.assinatura_empresa_em ? new Date(form.assinatura_empresa_em).toLocaleString('pt-BR') : ''}
-                </span>
-              </div>
-            ) : (
-              <p className="text-xs text-slate-500">Ainda não assinado pela construtora.</p>
-            )}
+        {/* Assinaturas: elaborador → engenheiro responsável → cliente */}
+        <section className={card}>
+          <p className={`${secTitle} mb-3`}>Assinaturas</p>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <SeloTela
+              etapa="1 · Elaborado por"
+              nome={form.assinatura_elab_nome}
+              cargo={form.assinatura_elab_cargo}
+              em={form.assinatura_elab_em}
+              codigo={form.assinatura_elab_codigo}
+              pendente={editable ? 'Assine quando o RDO estiver pronto' : 'Aguardando'}
+            />
+            <SeloTela
+              etapa="2 · Engenheiro responsável"
+              nome={form.assinatura_resp_nome}
+              cargo={form.assinatura_resp_cargo}
+              em={form.assinatura_resp_em}
+              codigo={form.assinatura_resp_codigo}
+              pendente={form.status === 'aguardando_responsavel' ? 'Aguardando o engenheiro' : 'Depois da 1ª assinatura'}
+            />
+            <SeloTela
+              etapa="3 · Cliente (solicitante)"
+              nome={form.status === 'assinado' ? form.assinatura_cliente_nome : null}
+              cargo={form.status === 'assinado' ? form.cliente_nome : null}
+              extra={form.status === 'assinado' && form.assinatura_cliente_cpf ? `CPF ${cpfOculto(form.assinatura_cliente_cpf)}` : null}
+              em={form.status === 'assinado' ? form.assinatura_cliente_em : null}
+              codigo={form.status === 'assinado' ? form.assinatura_cliente_codigo : null}
+              pendente={
+                form.status === 'enviado'
+                  ? `Aguardando ${form.solicitante_nome || 'o solicitante'}`
+                  : form.status === 'contestado'
+                    ? 'Contestado pelo cliente'
+                    : 'Depois do engenheiro'
+              }
+            />
           </div>
-          {editable && (
-            <button
-              onClick={() => {
-                setAssinaturaNome(form.assinatura_empresa_nome || config.responsavel_nome || '');
-                setAssinaturaImg(null);
-                setAssinando(true);
-              }}
-              className="flex items-center gap-2 rounded-xl border border-slate-700 px-4 py-2 text-[10px] font-black uppercase tracking-widest hover:border-[#d4ff3f]/50"
-            >
-              <PenLine size={14} /> {form.assinatura_empresa_img ? 'Assinar de novo' : 'Assinar como construtora'}
-            </button>
+          {!form.assinatura_elab_em && form.assinatura_empresa_img && (
+            <p className="mt-2 text-[10px] text-slate-500">RDO antigo: assinado pela construtora no modelo anterior (desenho) por {form.assinatura_empresa_nome}.</p>
           )}
         </section>
       </div>
@@ -1434,12 +1460,29 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
                   {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />} Salvar{dirty ? ' *' : ''}
                 </button>
                 <button
-                  onClick={enviar}
+                  onClick={assinarComoElaborador}
                   disabled={!!busy}
                   className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
                 >
-                  {busy === 'send' ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />} Enviar para assinatura
+                  {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : <PenLine size={14} />} Assinar e enviar ao engenheiro
                 </button>
+              </>
+            )}
+            {form.status === 'aguardando_responsavel' && form.id && (
+              <>
+                <button onClick={retirar} disabled={!!busy} className="flex items-center gap-1 px-3 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400 hover:text-white">
+                  <RotateCcw size={12} /> Retirar e editar
+                </button>
+                {podeResp ? (
+                  <button
+                    onClick={() => setAssinarEtapa('resp')}
+                    className="flex items-center gap-2 rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a]"
+                  >
+                    <PenLine size={14} /> Assinar como engenheiro
+                  </button>
+                ) : (
+                  <span className="text-[10px] font-black uppercase tracking-widest text-sky-400">Aguardando o engenheiro responsável</span>
+                )}
               </>
             )}
             {form.status === 'enviado' && form.id && (
@@ -1534,30 +1577,9 @@ export default function RdoEditor({ rdoId }: { rdoId?: string }) {
         </div>
       )}
 
-      {/* Assinatura da construtora */}
-      {assinando && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
-          <div className="w-full max-w-lg space-y-3 rounded-3xl border border-slate-800 bg-[#1a1a1a] p-6">
-            <h3 className="text-lg font-black">Assinatura da construtora</h3>
-            <div>
-              <label className={lbl}>Nome de quem assina</label>
-              <input value={assinaturaNome} onChange={(e) => setAssinaturaNome(e.target.value)} className={inp} />
-            </div>
-            <SignaturePad onChange={setAssinaturaImg} />
-            <div className="flex justify-end gap-2">
-              <button onClick={() => setAssinando(false)} className="px-4 py-2 text-[10px] font-black uppercase tracking-widest text-slate-400">
-                Cancelar
-              </button>
-              <button
-                onClick={confirmarAssinaturaEmpresa}
-                disabled={!assinaturaImg || !assinaturaNome.trim()}
-                className="rounded-xl bg-[#d4ff3f] px-5 py-2 text-[10px] font-black uppercase tracking-widest text-[#0a0a0a] disabled:opacity-50"
-              >
-                Confirmar assinatura
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Assinatura da construtora (selo padrão) */}
+      {assinarEtapa && (
+        <AssinarConstrutoraModal etapa={assinarEtapa} numero={form.numero} onConfirmar={confirmarAssinatura} onFechar={() => setAssinarEtapa(null)} />
       )}
 
       {emailDraft && (

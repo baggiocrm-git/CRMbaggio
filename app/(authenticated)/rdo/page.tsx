@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 import { CalendarCheck, ClipboardList, FileText, Loader2, Plus, Settings2, Table2 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { formatCurrency } from '@/lib/utils';
-import { RDO_STATUS_LABEL, RDO_STATUS_STYLE, Rdo, RdoStatus, diaDaSemana, formatData, normalizarRdo } from '@/lib/rdo';
+import { RDO_STATUS_LABEL, RDO_STATUS_STYLE, Rdo, RdoStatus, diaDaSemana, formatData, normalizarRdo, podeAssinarComoResponsavel } from '@/lib/rdo';
 import RdoCadastros from '@/components/rdo/RdoCadastros';
 
 const mesAtual = () => new Date().toISOString().slice(0, 7);
@@ -42,6 +42,11 @@ export default function RdoListPage() {
   const filtrados = rdos.filter((r) => (!cliente || r.cliente_nome === cliente) && (!status || r.status === status));
   const total = filtrados.reduce((acc, r) => acc + r.total_geral, 0);
   const pendentes = filtrados.filter((r) => r.status === 'enviado').length;
+  const [souEngenheiro, setSouEngenheiro] = useState(false);
+  useEffect(() => {
+    podeAssinarComoResponsavel().then(setSouEngenheiro);
+  }, []);
+  const paraEngenheiro = rdos.filter((r) => r.status === 'aguardando_responsavel');
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] pb-20 text-white">
@@ -95,7 +100,7 @@ export default function RdoListPage() {
             </select>
           </div>
           <div className="rounded-2xl bg-[#0a0a0a] px-3 py-2">
-            <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">Aguardando assinatura</p>
+            <p className="text-[9px] font-black uppercase tracking-widest text-slate-500">Aguardando cliente</p>
             <p className="text-lg font-black text-amber-400">{pendentes}</p>
           </div>
           <div className="rounded-2xl bg-[#0a0a0a] px-3 py-2">
@@ -104,6 +109,14 @@ export default function RdoListPage() {
           </div>
         </div>
 
+        {souEngenheiro && paraEngenheiro.length > 0 && (
+          <button
+            onClick={() => setStatus('aguardando_responsavel')}
+            className="mb-4 w-full rounded-2xl border border-sky-500/30 bg-sky-500/10 p-3 text-left text-xs font-bold text-sky-300"
+          >
+            {paraEngenheiro.length} RDO(s) aguardando a sua assinatura como engenheiro responsável. Clique para ver.
+          </button>
+        )}
         {erro && <p className="mb-4 rounded-2xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs font-bold text-rose-300">{erro}</p>}
 
         {loading ? (

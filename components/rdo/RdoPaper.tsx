@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { nomeAssinatura } from '@/lib/rdo';
 
 /** Estilos da folha A4 com papel timbrado (cabeçalho + marca d'água), tela e impressão. */
 export const PAPER_CSS = `
@@ -27,6 +28,17 @@ export const PAPER_CSS = `
 .rdo-paper .assin .linha{border-top:.6pt solid #333;margin-top:1mm;padding-top:.8mm}
 .rdo-paper .pend{height:14mm;display:flex;align-items:flex-end;justify-content:center;color:#999;font-style:italic}
 .rdo-paper .pg{position:absolute;right:10mm;bottom:5mm;font-size:7pt;color:#444}
+.rdo-paper table.rdo-frame{margin:0;background:transparent;border:none}
+.rdo-paper table.rdo-frame>tbody>tr>td,.rdo-paper table.rdo-frame>tfoot>tr>td{border:none;padding:0;background:transparent}
+.rdo-paper .selos{display:grid;grid-template-columns:repeat(3,1fr);gap:3mm;padding-top:2mm;font-size:7pt;line-height:1.25;break-inside:avoid}
+.rdo-paper .selo{border:.8pt solid #1f6f43;border-radius:2mm;padding:1.4mm 2mm;min-height:19mm;background:rgba(255,255,255,.92)}
+.rdo-paper .selo.aguarda{border:.8pt dashed #aaa;color:#999}
+.rdo-paper .selo .et{font-size:6pt;font-weight:700;text-transform:uppercase;letter-spacing:.3pt;color:#555}
+.rdo-paper .selo .ok{color:#1f6f43;font-weight:700;font-size:6.3pt;text-transform:uppercase;letter-spacing:.2pt}
+.rdo-paper .selo .nm{font-family:'Segoe Script','Brush Script MT','Lucida Handwriting','Apple Chancery',cursive;font-size:11.5pt;line-height:1.15;color:#0b2a6b;margin:.4mm 0 .2mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rdo-paper .selo .cg{font-weight:700;color:#222}
+.rdo-paper .selo .dt{color:#444;font-size:6.3pt}
+@media print{.rdo-paper table.rdo-frame>tfoot{display:table-footer-group}}
 @media print{
   @page{size:A4;margin:0}
   html,body{background:#fff!important}
@@ -98,6 +110,48 @@ export function Assinaturas({
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+export interface SeloDados {
+  etapa: string;
+  nome?: string | null;
+  cargo?: string | null;
+  extra?: string | null;
+  em?: string | null;
+  codigo?: string | null;
+  pendente?: string;
+}
+
+/** Três selos de assinatura (quem elaborou, engenheiro responsável, cliente). */
+export function SelosAssinatura({ selos }: { selos: SeloDados[] }) {
+  const fmt = (v?: string | null) => (v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '');
+  return (
+    <div className="selos rdo-rodape-assin">
+      {selos.map((s) =>
+        s.em && s.nome ? (
+          <div key={s.etapa} className="selo">
+            <div className="et">{s.etapa}</div>
+            <div className="ok">✔ Assinado digitalmente</div>
+            <div className="nm">{nomeAssinatura(s.nome)}</div>
+            <div className="cg">
+              {s.nome}
+              {s.cargo ? ` · ${s.cargo}` : ''}
+            </div>
+            {s.extra && <div>{s.extra}</div>}
+            <div className="dt">
+              {fmt(s.em)}
+              {s.codigo ? ` · cód. ${s.codigo}` : ''}
+            </div>
+          </div>
+        ) : (
+          <div key={s.etapa} className="selo aguarda">
+            <div className="et">{s.etapa}</div>
+            <div style={{ marginTop: '3mm', fontStyle: 'italic' }}>{s.pendente || 'aguardando assinatura'}</div>
+          </div>
+        )
+      )}
     </div>
   );
 }

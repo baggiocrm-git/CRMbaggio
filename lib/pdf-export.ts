@@ -17,6 +17,9 @@ export const MAX_PAGE_MM = 5000;
 type JsPdfCtor = new (opts: { unit: string; format: [number, number] | string; orientation?: string; compress?: boolean }) => {
   addPage: (format?: [number, number] | string, orientation?: string) => void;
   addImage: (data: string, type: string, x: number, y: number, w: number, h: number, alias?: string, compression?: string) => void;
+  setFontSize: (size: number) => void;
+  setTextColor: (r: number, g: number, b: number) => void;
+  text: (text: string, x: number, y: number, options?: { align?: 'left' | 'right' | 'center' }) => void;
   save: (name: string) => void;
 };
 
@@ -85,29 +88,51 @@ export async function gerarPdf(
   if (folhas.length === 0) throw new Error('Nada para gerar.');
   const { jsPDF, h2i } = await carregarBibliotecas(urls);
 
-  // 1) Renderiza cada folha em imagem (2x para nitidez)
-  const canvases: HTMLCanvasElement[] = [];
+  // Folha única só se couber numa página de PDF; senão sai em A4
+  const mmDe = (el: HTMLElement) => (el.getBoundingClientRect().height * PAGE_W_MM) / Math.max(el.getBoundingClientRect().width, 1);
+  const continuo = modo === 'continuo' && folhas.reduce((acc, f) => acc + mmDe(f), 0) <= MAX_PAGE_MM;
+
+  const opcoes = { pixelRatio: 2, backgroundColor: '#ffffff', cacheBust: true, skipFonts: true };
+
+  // 1) Renderiza cada folha em imagem (2x para nitidez). Em A4, o rodapé de assinaturas
+  //    (.rdo-rodape-assin) sai separado para ser repetido no pé de todas as páginas.
+  type Render = { canvas: HTMLCanvasElement; rodape: { canvas: HTMLCanvasElement; xMm: number; wMm: number; hMm: number } | null };
+  const renders: Render[] = [];
   for (const folha of folhas) {
     await esperarImagens(folha);
-    const canvas = await h2i.toCanvas(folha, {
-      pixelRatio: 2,
-      backgroundColor: '#ffffff',
-      cacheBust: true,
-      skipFonts: true,
-      style: { boxShadow: 'none', margin: '0' },
-    });
-    canvases.push(canvas);
+    const rodapeEl = continuo ? null : folha.querySelector<HTMLElement>('.rdo-rodape-assin');
+    let rodape: Render['rodape'] = null;
+    let esconder: HTMLElement | null = null;
+    if (rodapeEl) {
+      const fr = folha.getBoundingClientRect();
+      const rr = rodapeEl.getBoundingClientRect();
+      const mmPx = PAGE_W_MM / fr.width;
+      const canvasRodape = await h2i.toCanvas(rodapeEl, opcoes);
+      rodape = { canvas: canvasRodape, xMm: (rr.left - fr.left) * mmPx, wMm: rr.width * mmPx, hMm: rr.height * mmPx };
+      esconder = (rodapeEl.closest('tfoot') as HTMLElement | null) || rodapeEl;
+      esconder.style.display = 'none';
+      // sem a altura mínima de A4, para não sobrar uma página em branco
+      folha.style.minHeight = '0';
+    }
+    try {
+      const canvas = await h2i.toCanvas(folha, { ...opcoes, style: { boxShadow: 'none', margin: '0' } });
+      renders.push({ canvas, rodape });
+    } finally {
+      if (esconder) {
+        esconder.style.display = '';
+        folha.style.minHeight = '';
+      }
+    }
   }
 
   const mmPorPx = (c: HTMLCanvasElement) => PAGE_W_MM / c.width;
-  const alturaTotal = canvases.reduce((acc, c) => acc + c.height * mmPorPx(c), 0);
-  const continuo = modo === 'continuo' && alturaTotal <= MAX_PAGE_MM;
+  const alturaTotal = renders.reduce((acc, r) => acc + r.canvas.height * mmPorPx(r.canvas), 0);
 
   if (continuo) {
     // 2a) Uma página só com a altura de tudo
     const pdf = new jsPDF({ unit: 'mm', format: [PAGE_W_MM, alturaTotal], orientation: 'portrait', compress: true });
     let y = 0;
-    canvases.forEach((c, i) => {
+    renders.forEach(({ canvas: c }, i) => {
       const h = c.height * mmPorPx(c);
       pdf.addImage(c.toDataURL('image/jpeg', 0.92), 'JPEG', 0, y, PAGE_W_MM, h, `folha${i}`, 'FAST');
       y += h;
@@ -116,17 +141,27 @@ export async function gerarPdf(
     return { paginas: 1, alturaMm: Math.round(alturaTotal) };
   }
 
-  // 2b) Páginas A4; folha maior que A4 é dividida
+  // 2b) Páginas A4; folha maior que A4 é dividida. Com rodapé de assinaturas,
+  //     cada página reserva o espaço do rodapé e recebe os selos + "Página x de y".
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait', compress: true });
   let paginas = 0;
-  canvases.forEach((c, i) => {
+  renders.forEach(({ canvas: c, rodape }, i) => {
     const pxPorMm = c.width / PAGE_W_MM;
+    const reservaMm = rodape ? rodape.hMm + 9 : 0;
+    const util = A4_H_MM - reservaMm;
     // tolerância de 3 mm para não gerar uma página quase vazia
-    const partes = c.height / pxPorMm <= A4_H_MM + 3 ? [c] : fatiar(c, Math.floor(A4_H_MM * pxPorMm));
+    const partes = c.height / pxPorMm <= util + 3 ? [c] : fatiar(c, Math.floor(util * pxPorMm));
+    const imgRodape = rodape ? rodape.canvas.toDataURL('image/png') : null;
     partes.forEach((p, j) => {
       if (paginas > 0) pdf.addPage('a4', 'portrait');
       const h = Math.min(p.height / pxPorMm, A4_H_MM);
       pdf.addImage(p.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, PAGE_W_MM, h, `f${i}p${j}`, 'FAST');
+      if (rodape && imgRodape) {
+        pdf.addImage(imgRodape, 'PNG', rodape.xMm, A4_H_MM - rodape.hMm - 7, rodape.wMm, rodape.hMm, `r${i}`, 'FAST');
+        pdf.setFontSize(7);
+        pdf.setTextColor(68, 68, 68);
+        pdf.text(`Página ${j + 1} de ${partes.length}`, PAGE_W_MM - 10, A4_H_MM - 3, { align: 'right' });
+      }
       paginas += 1;
     });
   });

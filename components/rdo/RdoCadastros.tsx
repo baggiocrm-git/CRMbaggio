@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { Loader2, Plus, Trash2, X } from 'lucide-react';
 import { NumInputBR } from '@/components/rdo/BrInputs';
 import ClientesRdoCadastro from '@/components/rdo/ClientesRdoCadastro';
+import AssinantesCadastro from '@/components/rdo/AssinantesCadastro';
 import { supabase } from '@/lib/supabase';
 import { CLIMA_ICONES, OpcaoClima, RdoConfig, carregarConfig, carregarOpcoesClima, maiusc } from '@/lib/rdo';
 
@@ -71,6 +72,8 @@ export default function RdoCadastros({ onClose }: { onClose: () => void }) {
 
         <ClientesRdoCadastro />
 
+        <AssinantesCadastro />
+
         {config && (
           <div className="grid grid-cols-1 gap-3 rounded-2xl border border-slate-800 p-4 sm:grid-cols-3">
             <div>
@@ -78,7 +81,7 @@ export default function RdoCadastros({ onClose }: { onClose: () => void }) {
               <NumInputBR value={config.taxa_adm_percent} onChange={(v) => setConfig({ ...config, taxa_adm_percent: v })} className={inp} />
             </div>
             <div>
-              <label className="mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500">Responsável que assina</label>
+              <label className="mb-1 block text-[9px] font-black uppercase tracking-widest text-slate-500">Responsável no fechamento mensal</label>
               <input value={config.responsavel_nome} onChange={(e) => setConfig({ ...config, responsavel_nome: maiusc(e.target.value) })} className={inp} placeholder="Ex.: Carlos Eduardo" />
             </div>
             <div>

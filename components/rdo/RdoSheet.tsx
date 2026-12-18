@@ -17,8 +17,9 @@ import {
   materialTotal,
   minutosTrabalhados,
   rdoTotais,
+  cpfOculto,
 } from '@/lib/rdo';
-import { Assinaturas, Paper } from '@/components/rdo/RdoPaper';
+import { Assinaturas, Paper, SelosAssinatura } from '@/components/rdo/RdoPaper';
 
 const n2 = (v: number) => (Number(v) || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const brl = (v: number) => `R$${n2(v)}`;
@@ -40,8 +41,51 @@ export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
     rdo.equipe.filter((e) => colunaDe(e.funcao) === coluna).reduce((acc, e) => acc + (Number(e.quantidade) || 0), 0);
   const atividades = rdo.atividades.length ? rdo.atividades : [''];
 
+  // RDO antigo (assinado no modelo de desenho, antes do fluxo de selos)
+  const legado = !rdo.assinatura_elab_em && Boolean(rdo.assinatura_empresa_img);
+  const assinadoCliente = rdo.status === 'assinado';
+  const selos = [
+    {
+      etapa: 'Elaborado por',
+      nome: rdo.assinatura_elab_nome,
+      cargo: rdo.assinatura_elab_cargo,
+      em: rdo.assinatura_elab_em,
+      codigo: rdo.assinatura_elab_codigo,
+    },
+    {
+      etapa: 'Engenheiro responsável',
+      nome: rdo.assinatura_resp_nome,
+      cargo: rdo.assinatura_resp_cargo,
+      em: rdo.assinatura_resp_em,
+      codigo: rdo.assinatura_resp_codigo,
+    },
+    {
+      etapa: 'Cliente · aceite do serviço',
+      nome: assinadoCliente ? rdo.assinatura_cliente_nome : null,
+      cargo: assinadoCliente ? rdo.cliente_nome : null,
+      extra: assinadoCliente && rdo.assinatura_cliente_cpf ? `CPF ${cpfOculto(rdo.assinatura_cliente_cpf)}` : null,
+      em: assinadoCliente ? rdo.assinatura_cliente_em : null,
+      codigo: assinadoCliente ? rdo.assinatura_cliente_codigo : null,
+      pendente: rdo.status === 'contestado' ? 'contestado pelo cliente' : `aguardando ${rdo.solicitante_nome || 'o cliente'}`,
+    },
+  ];
+
   return (
-    <Paper page="Página 1">
+    <Paper>
+      {/* A moldura repete os selos de assinatura no rodapé de cada página impressa */}
+      <table className="rdo-frame">
+        {!legado && (
+          <tfoot>
+            <tr>
+              <td>
+                <SelosAssinatura selos={selos} />
+              </td>
+            </tr>
+          </tfoot>
+        )}
+        <tbody>
+          <tr>
+            <td>
       <h1>RELATÓRIO DIÁRIO DE OBRA (RDO)</h1>
       <table>
         <tbody>
@@ -306,15 +350,21 @@ export default function RdoSheet({ rdo, clima, responsavelCargo }: Props) {
         )}
       </div>
 
-      <Assinaturas
-        empresa={{ nome: rdo.assinatura_empresa_nome, img: rdo.assinatura_empresa_img, em: rdo.assinatura_empresa_em, cargo: responsavelCargo }}
-        cliente={{
-          nome: rdo.assinatura_cliente_nome || rdo.solicitante_nome,
-          img: rdo.status === 'assinado' ? rdo.assinatura_cliente_img : null,
-          em: rdo.status === 'assinado' ? rdo.assinatura_cliente_em : null,
-          pendente: rdo.status === 'contestado' ? 'contestado pelo cliente' : undefined,
-        }}
-      />
+      {legado && (
+        <Assinaturas
+          empresa={{ nome: rdo.assinatura_empresa_nome, img: rdo.assinatura_empresa_img, em: rdo.assinatura_empresa_em, cargo: responsavelCargo }}
+          cliente={{
+            nome: rdo.assinatura_cliente_nome || rdo.solicitante_nome,
+            img: rdo.status === 'assinado' ? rdo.assinatura_cliente_img : null,
+            em: rdo.status === 'assinado' ? rdo.assinatura_cliente_em : null,
+            pendente: rdo.status === 'contestado' ? 'contestado pelo cliente' : undefined,
+          }}
+        />
+      )}
+            </td>
+          </tr>
+        </tbody>
+      </table>
     </Paper>
   );
 }

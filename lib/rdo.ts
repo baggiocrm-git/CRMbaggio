@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase';
 // Tipos
 // ---------------------------------------------------------------------------
 
-export type RdoStatus = 'rascunho' | 'enviado' | 'assinado' | 'contestado';
+export type RdoStatus = 'rascunho' | 'aguardando_responsavel' | 'enviado' | 'assinado' | 'contestado';
 export type FechamentoStatus = 'rascunho' | 'enviado' | 'aprovado' | 'recusado';
 
 export interface RdoEquipeItem {
@@ -75,6 +75,18 @@ export interface Rdo {
   assinatura_cliente_nome: string | null;
   assinatura_cliente_img: string | null;
   assinatura_cliente_em: string | null;
+  assinatura_cliente_cpf?: string | null;
+  assinatura_cliente_codigo?: string | null;
+  /** 1ª assinatura: quem elaborou o RDO */
+  assinatura_elab_nome?: string | null;
+  assinatura_elab_cargo?: string | null;
+  assinatura_elab_em?: string | null;
+  assinatura_elab_codigo?: string | null;
+  /** 2ª assinatura: engenheiro responsável */
+  assinatura_resp_nome?: string | null;
+  assinatura_resp_cargo?: string | null;
+  assinatura_resp_em?: string | null;
+  assinatura_resp_codigo?: string | null;
   contestacao: string | null;
   fechamento_id: string | null;
   created_at?: string;
@@ -296,13 +308,15 @@ export interface InsumoRdo {
 
 export const RDO_STATUS_LABEL: Record<RdoStatus, string> = {
   rascunho: 'Rascunho',
-  enviado: 'Aguardando assinatura',
+  aguardando_responsavel: 'Aguardando engenheiro',
+  enviado: 'Aguardando cliente',
   assinado: 'Assinado pelo cliente',
   contestado: 'Contestado',
 };
 
 export const RDO_STATUS_STYLE: Record<RdoStatus, string> = {
   rascunho: 'bg-slate-800 text-slate-300 border-slate-700',
+  aguardando_responsavel: 'bg-sky-500/10 text-sky-400 border-sky-500/30',
   enviado: 'bg-amber-500/10 text-amber-400 border-amber-500/30',
   assinado: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30',
   contestado: 'bg-rose-500/10 text-rose-400 border-rose-500/30',
@@ -592,6 +606,97 @@ export async function carregarConfig(): Promise<RdoConfig> {
     adicional_periculosidade: Number(data?.adicional_periculosidade ?? 30),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Assinaturas (selo padrão, sem desenho)
+// ---------------------------------------------------------------------------
+
+/** Assinante da construtora: nome e cargo que aparecem no selo. */
+export interface Assinante {
+  usuario_id: string;
+  nome: string;
+  cargo: string;
+}
+
+export async function carregarAssinantes(): Promise<Assinante[]> {
+  const { data } = await supabase.from('rdo_assinantes').select('usuario_id, nome, cargo').order('nome');
+  return (data as Assinante[]) || [];
+}
+
+/** Cadastro de assinante do usuário logado (null se ainda não tiver). */
+export async function carregarMeuAssinante(): Promise<Assinante | null> {
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) return null;
+  const { data } = await supabase.from('rdo_assinantes').select('usuario_id, nome, cargo').eq('usuario_id', auth.user.id).maybeSingle();
+  return (data as Assinante) || null;
+}
+
+export async function salvarMeuAssinante(nome: string, cargo: string): Promise<Assinante> {
+  const { data: auth } = await supabase.auth.getUser();
+  if (!auth.user) throw new Error('Sessão expirada. Entre novamente.');
+  const { data, error } = await supabase
+    .from('rdo_assinantes')
+    .upsert({ usuario_id: auth.user.id, nome: maiusc(nome).trim(), cargo: cargo.trim(), updated_at: new Date().toISOString() })
+    .select('usuario_id, nome, cargo')
+    .single();
+  if (error) throw error;
+  return data as Assinante;
+}
+
+export async function carregarEngenheiroResponsavel(): Promise<string | null> {
+  const { data } = await supabase.from('rdo_config').select('engenheiro_usuario_id').maybeSingle();
+  return (data as { engenheiro_usuario_id: string | null } | null)?.engenheiro_usuario_id || null;
+}
+
+export async function salvarEngenheiroResponsavel(usuarioId: string | null) {
+  const { error } = await supabase.from('rdo_config').update({ engenheiro_usuario_id: usuarioId }).eq('id', true);
+  if (error) throw error;
+}
+
+export async function podeAssinarComoResponsavel(): Promise<boolean> {
+  const { data, error } = await supabase.rpc('rdo_pode_assinar_responsavel');
+  return !error && Boolean(data);
+}
+
+export const soDigitos = (v: string | null | undefined) => (v || '').replace(/\D/g, '');
+
+export const mascaraCpf = (v: string) => {
+  const d = soDigitos(v).slice(0, 11);
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+};
+
+/** CPF parcialmente oculto para o documento: ***.982.247-** */
+export const cpfOculto = (v: string | null | undefined) => {
+  const d = soDigitos(v);
+  return d.length === 11 ? `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**` : '';
+};
+
+export function cpfValido(v: string) {
+  const d = soDigitos(v);
+  if (d.length !== 11 || /^(\d)\1{10}$/.test(d)) return false;
+  const dv = (n: number) => {
+    let s = 0;
+    for (let i = 0; i < n; i++) s += Number(d[i]) * (n + 1 - i);
+    const r = (s * 10) % 11;
+    return r === 10 ? 0 : r;
+  };
+  return dv(9) === Number(d[9]) && dv(10) === Number(d[10]);
+}
+
+/** "CARLOS EDUARDO DA SILVA" → "Carlos Eduardo da Silva" (linha da assinatura) */
+export const nomeAssinatura = (nome: string | null | undefined) =>
+  (nome || '')
+    .toLocaleLowerCase('pt-BR')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w, i) => (i > 0 && ['da', 'de', 'do', 'das', 'dos', 'e'].includes(w) ? w : w.charAt(0).toLocaleUpperCase('pt-BR') + w.slice(1)))
+    .join(' ');
+
+export const formatDataHora = (v?: string | null) =>
+  v ? new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
 
 export async function carregarValoresHH(): Promise<ValorHH[]> {
   const { data } = await supabase.from('rdo_valores_hh').select('*').order('cliente_nome').order('funcao');
